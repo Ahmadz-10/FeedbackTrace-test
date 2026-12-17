@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useMemo, useState, type FormEvent } from 'react';
+import { useEffect, useState, type FormEvent } from 'react';
 import { useParams } from 'next/navigation';
 import {
   isContactPreferenceQuestion,
@@ -109,7 +109,24 @@ export default function PublicSurveyPage() {
   }, [token]);
 
   function setAnswer(questionId: string, value: unknown) {
+    const question = form?.questions.find((item) => item.questionId === questionId);
+    const selected = Array.isArray(value) ? value.filter((item): item is string => typeof item === 'string') : typeof value === 'string' ? [value] : [];
+    const hasOther = selected.some(isOtherOptionLabel);
+    const isContactQuestion = question ? isContactPreferenceQuestion(question.prompt, question.options, question.questionId) : false;
+    const hasNoContact = isContactQuestion && selected.some(isNoContactOption);
     setAnswers((current) => ({ ...current, [questionId]: value }));
+    setAdditionalDetails((current) => {
+      const existing = { ...current[questionId] };
+      if (!hasOther) delete existing.otherText;
+      if (hasNoContact) {
+        delete existing.contactValue;
+        delete existing.consentToContact;
+      }
+      const next = { ...current };
+      if (Object.keys(existing).length) next[questionId] = existing;
+      else delete next[questionId];
+      return next;
+    });
     setError('');
   }
 
