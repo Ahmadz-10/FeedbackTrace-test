@@ -1652,3 +1652,51 @@ textarea.public-text-input { min-height:112px;resize:vertical; }
   .public-loading-spinner { animation:none; }
   .public-choice-option,.public-text-input,.public-button { transition:none; }
 }
+
+/* Student 1 generated form actions */
+.form-selected-toolbar {
+  display:flex;
+  align-items:center;
+  justify-content:space-between;
+  flex-wrap:wrap;
+  gap:12px 18px;
+  margin:14px 0;
+  padding:14px 16px;
+  border:1px solid #dce9f8;
+  border-radius:12px;
+  background:#f8fbff;
+}
+.form-selected-toolbar > div:first-child {
+  display:grid;
+  gap:4px;
+  min-width:0;
+}
+.form-selected-toolbar strong {
+  color:#173d6b;
+  font-size:13px;
+  overflow-wrap:anywhere;
+}
+.form-selected-toolbar small {
+  color:#6c829d;
+  font-size:11px;
+}
+.form-selected-toolbar-actions {
+  display:flex;
+  align-items:center;
+  flex-wrap:wrap;
+  gap:8px;
+}
+.form-selected-toolbar-actions button {
+  min-height:36px;
+}
+@media (max-width:520px) {
+  .form-selected-toolbar {
+    align-items:stretch;
+  }
+  .form-selected-toolbar-actions {
+    width:100%;
+  }
+  .form-selected-toolbar-actions button {
+    flex:1 1 auto;
+  }
+}
