@@ -544,7 +544,7 @@ export function FormBuilderWorkspace({ language }: { language: Language }) {
           <div className="form-action-row">
             <button className="primary" disabled={loading || latestVersion.status === 'published'} onClick={() => void saveVersion()}>{copy.save}</button>
             <button className="primary" disabled={loading || !['draft', 'edited'].includes(latestVersion.status)} onClick={() => void review('approve')}>{copy.approve}</button>
-            <button className="danger" disabled={loading || !['draft', 'edited'].includes(latestVersion.status)} onClick={() => { setRejectNote(''); setRejectDialogOpen(true); }}>{copy.reject}</button>
+            <button className="danger" disabled={loading || !['draft', 'edited'].includes(latestVersion.status)} onClick={() => { setError(''); setRejectNote(''); setRejectDialogOpen(true); }}>{copy.reject}</button>
             <button className="primary" disabled={loading || latestVersion.status !== 'approved'} onClick={() => void publish()}>{copy.publish}</button>
             <button className="danger" disabled={loading || selected.status === 'archived'} onClick={() => void perform(() => api('/api/v1/forms/' + selected.id + '/archive', { method: 'POST' }), id ? 'Formulir diarsipkan.' : 'Form archived.')}>{copy.archive}</button>
           </div>
@@ -594,9 +594,10 @@ export function FormBuilderWorkspace({ language }: { language: Language }) {
       confirmLabel={copy.confirmReject}
       cancelLabel={copy.cancel}
       busy={loading}
-      onClose={() => { if (!loading) { setRejectDialogOpen(false); setRejectNote(''); } }}
+      onClose={() => { if (!loading) { setRejectDialogOpen(false); setRejectNote(''); setError(''); } }}
       onConfirm={() => void rejectVersion()}
     >
+      {error && <p className="alert error app-dialog-error">{error}</p>}
       <label className="form-workspace-field app-dialog-field">{copy.rejectNote}
         <textarea value={rejectNote} onChange={(event) => setRejectNote(event.target.value)} rows={3} maxLength={1000} />
       </label>
