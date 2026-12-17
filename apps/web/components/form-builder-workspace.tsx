@@ -498,7 +498,7 @@ export function FormBuilderWorkspace({ language }: { language: Language }) {
             <textarea value={payload.description} onChange={(event) => setPayload({ ...payload, description: event.target.value })} rows={2} maxLength={2000} />
           </label>
           <div className="form-group-title">{copy.questions}</div>
-          <div className="form-action-row"><button className="secondary" onClick={() => setPayload({ ...payload, questions: [...payload.questions, {
+          <div className="form-action-row form-question-add-row"><button type="button" className="secondary form-add-question-button" onClick={() => setPayload({ ...payload, questions: [...payload.questions, {
             questionId: 'q-' + Date.now(),
             prompt: id ? 'Pertanyaan baru' : 'New question',
             questionType: 'long_text',
@@ -507,7 +507,10 @@ export function FormBuilderWorkspace({ language }: { language: Language }) {
             relatedFindingIds: payload.stage === 'follow_up' ? payload.relatedFindingIds.slice(0, 1) : [],
             indicatorIds: payload.stage === 'initial' ? payload.questions[0]?.indicatorIds ?? [] : [],
             diagnosticPurpose: payload.stage === 'follow_up' ? 'Staff-defined diagnostic question.' : undefined,
-          }] })}>{id ? 'Tambah pertanyaan' : 'Add question'}</button></div>
+          }] })}>
+            <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M10 4v12M4 10h12" /></svg>
+            {id ? 'Tambah pertanyaan' : 'Add question'}
+          </button></div>
           <div className="form-question-list">
             {payload.questions.map((question, index) => <article className="form-question-card" key={question.questionId}>
               <div className="form-question-top"><b>{index + 1}. {question.questionId}</b><span className="status">{question.questionType}</span></div>
@@ -528,10 +531,19 @@ export function FormBuilderWorkspace({ language }: { language: Language }) {
               {payload.stage === 'initial'
                 ? <label className="form-workspace-field">{id ? 'ID indikator (pisahkan dengan koma)' : 'Indicator IDs (comma separated)'}<input value={question.indicatorIds.join(', ')} onChange={(event) => updateQuestion(index, { indicatorIds: event.target.value.split(',').map((value) => value.trim()).filter(Boolean) })} /></label>
                 : <label className="form-workspace-field">{id ? 'ID temuan terkait (pisahkan dengan koma)' : 'Related finding IDs (comma separated)'}<input value={question.relatedFindingIds.join(', ')} onChange={(event) => updateQuestion(index, { relatedFindingIds: event.target.value.split(',').map((value) => value.trim()).filter(Boolean) })} /></label>}
-              <div className="form-action-row">
-                <button className="secondary" disabled={index === 0} onClick={() => setPayload({ ...payload, questions: payload.questions.map((item, itemIndex, items) => itemIndex === index - 1 ? items[index] : itemIndex === index ? items[index - 1] : item) })}>{id ? 'Naikkan' : 'Move up'}</button>
-                <button className="secondary" disabled={index === payload.questions.length - 1} onClick={() => setPayload({ ...payload, questions: payload.questions.map((item, itemIndex, items) => itemIndex === index + 1 ? items[index] : itemIndex === index ? items[index + 1] : item) })}>{id ? 'Turunkan' : 'Move down'}</button>
-                <button className="secondary" disabled={payload.questions.length <= 1} onClick={() => setPayload({ ...payload, questions: payload.questions.filter((_, itemIndex) => itemIndex !== index) })}>{id ? 'Hapus' : 'Remove'}</button>
+              <div className="form-action-row form-question-actions">
+                <button type="button" className="secondary form-question-action" aria-label={id ? 'Pindahkan pertanyaan ke atas' : 'Move question up'} title={id ? 'Pindahkan ke atas' : 'Move up'} disabled={index === 0} onClick={() => setPayload({ ...payload, questions: payload.questions.map((item, itemIndex, items) => itemIndex === index - 1 ? items[index] : itemIndex === index ? items[index - 1] : item) })}>
+                  <span className="form-question-action-icon" aria-hidden="true">↑</span>
+                  {id ? 'Naikkan' : 'Move up'}
+                </button>
+                <button type="button" className="secondary form-question-action" aria-label={id ? 'Pindahkan pertanyaan ke bawah' : 'Move question down'} title={id ? 'Pindahkan ke bawah' : 'Move down'} disabled={index === payload.questions.length - 1} onClick={() => setPayload({ ...payload, questions: payload.questions.map((item, itemIndex, items) => itemIndex === index + 1 ? items[index] : itemIndex === index ? items[index + 1] : item) })}>
+                  <span className="form-question-action-icon" aria-hidden="true">↓</span>
+                  {id ? 'Turunkan' : 'Move down'}
+                </button>
+                <button type="button" className="secondary form-question-action form-question-delete" aria-label={id ? 'Hapus pertanyaan' : 'Delete question'} disabled={payload.questions.length <= 1} onClick={() => setPayload({ ...payload, questions: payload.questions.filter((_, itemIndex) => itemIndex !== index) })}>
+                  <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M4.5 6h11m-9.5 0 .6 10h5.8L13 6M8 6V4.5h4V6m-3 2.5v5m2-5v5" /></svg>
+                  {id ? 'Hapus' : 'Remove'}
+                </button>
               </div>
               {question.diagnosticPurpose && <small className="muted">{question.diagnosticPurpose}</small>}
             </article>)}
