@@ -556,28 +556,61 @@ export class FormBuilderService {
     const distribution = await this.findActiveDistribution(token);
     const payload = adaptiveFeedbackFormSchema.parse(distribution.version.payload);
     const answers = input.answers;
-    if (!answers || typeof answers !== 'object' || Array.isArray(answers)) throw new BadRequestException('Answers must be an object keyed by question ID.');
-    const unknownAnswerIds = Object.keys(answers).filter((questionId) => !payload.questions.some((question) => question.questionId === questionId));
-    if (unknownAnswerIds.length) throw new BadRequestException('The response contains unknown question IDs.');
+    const additionalDetails = input.additionalDetails ?? {};
+    if (!answers || typeof answers !== 'object' || Array.isArray(answers)) {
+      throw new BadRequestException('Answers must be an object keyed by question ID.');
+    }
+    if (!additionalDetails || typeof additionalDetails !== 'object' || Array.isArray(additionalDetails)) {
+      throw new BadRequestException('Additional response details must be an object keyed by question ID.');
+    }
+
+    const questionById = new Map(payload.questions.map((question) => [question.questionId, question]));
+    const unknownAnswerIds = Object.keys(answers).filter((questionId) => !questionById.has(questionId));
+    const unknownDetailIds = Object.keys(additionalDetails).filter((questionId) => !questionById.has(questionId));
+    if (unknownAnswerIds.length || unknownDetailIds.length) {
+      throw new BadRequestException('The response contains unknown question IDs.');
+    }
+
+    const eligibilityQuestion = payload.questions.find((question) => question.questionId === 'service_use_check');
+    if (eligibilityQuestion && answers[eligibilityQuestion.questionId] !== eligibilityQuestion.options[0]) {
+      throw new BadRequestException(
+        payload.language === 'id'
+          ? 'Survei ini hanya ditujukan bagi responden yang pernah menggunakan layanan terkait.'
+          : 'This survey is only for respondents who have used the relevant service.',
+      );
+    }
+
     const answerRows: Array<{ questionId: string; value: Prisma.InputJsonValue }> = [];
     const textParts: string[] = [];
     const ratings: number[] = [];
+    const otherDetailsForStorage: Record<string, string> = {};
+    let followUpContactMethod: string | null = null;
+    let followUpContact: string | null = null;
+    let followUpContactConsent = false;
 
     for (const question of payload.questions) {
       const value = answers[question.questionId];
+      const detail = additionalDetails[question.questionId] ?? {};
       const empty = value === undefined || value === null || value === '' || (Array.isArray(value) && value.length === 0);
-      if (empty && question.required) throw new BadRequestException('Please answer the required question: ' + question.questionId);
-      if (empty) continue;
-      if (question.questionId === 'service_use_check' && value !== 'Ya') {
-        throw new BadRequestException('Survei ini hanya ditujukan bagi responden yang pernah menggunakan layanan terkait.');
+      if (empty && question.required) {
+        throw new BadRequestException('Please answer the required question: ' + question.questionId);
       }
+      if (empty) {
+        if (detail.otherText?.trim() || detail.contactValue?.trim() || detail.consentToContact) {
+          throw new BadRequestException('Additional details were supplied without selecting an answer.');
+        }
+        continue;
+      }
+
       if (question.questionType === 'rating') {
         if (typeof value !== 'number' || !Number.isFinite(value) || value < 1 || value > 5) {
           throw new BadRequestException('Rating answers must be numbers from 1 to 5.');
         }
         ratings.push(value);
       } else if (question.questionType === 'single_choice') {
-        if (typeof value !== 'string' || !question.options.includes(value)) throw new BadRequestException('A selected option is not valid.');
+        if (typeof value !== 'string' || !question.options.includes(value)) {
+          throw new BadRequestException('A selected option is not valid.');
+        }
       } else if (question.questionType === 'multiple_choice') {
         if (!Array.isArray(value) || value.some((item) => typeof item !== 'string' || !question.options.includes(item))) {
           throw new BadRequestException('One or more selected options are not valid.');
@@ -586,10 +619,46 @@ export class FormBuilderService {
         if (typeof value !== 'string') throw new BadRequestException('Text answers must be strings.');
         const limit = question.questionType === 'short_text' ? 500 : 5000;
         if (value.trim().length > limit) throw new BadRequestException('Text answer exceeds the ' + limit + ' character limit.');
-        if (question.questionType === 'short_text' || question.questionType === 'long_text') {
-          textParts.push(question.prompt + '\n' + value.trim());
-        }
+        if (value.trim()) textParts.push(question.prompt + '\n' + value.trim());
       }
+
+      const selectedOptions = Array.isArray(value) ? value : typeof value === 'string' ? [value] : [];
+      const selectedOther = selectedOptions.some((option) => isOtherOptionLabel(option));
+      if (selectedOther) {
+        const otherText = detail.otherText?.trim();
+        if (!otherText) throw new BadRequestException('Please specify your Other answer.');
+        if (otherText.length > 1000) throw new BadRequestException('The Other answer must be 1,000 characters or fewer.');
+        otherDetailsForStorage[question.questionId] = otherText;
+        textParts.push(question.prompt + '\n' + (payload.language === 'id' ? 'Lainnya: ' : 'Other: ') + otherText);
+      } else if (detail.otherText?.trim()) {
+        throw new BadRequestException('An Other detail was supplied without selecting the Other option.');
+      }
+
+      if (isContactPreferenceQuestion(question.prompt, question.options, question.questionId)) {
+        const method = typeof value === 'string' ? value : '';
+        if (method && !isNoContactOption(method)) {
+          const contact = detail.contactValue?.trim() ?? '';
+          if (!contact) throw new BadRequestException('Enter the contact detail for your selected follow-up method.');
+          if (contact.length > 255) throw new BadRequestException('Contact details must be 255 characters or fewer.');
+          if (detail.consentToContact !== true) {
+            throw new BadRequestException('Please confirm that you agree to be contacted using the details you provided.');
+          }
+          if (/email|e-mail/i.test(method) && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(contact)) {
+            throw new BadRequestException('Enter a valid email address.');
+          }
+          if (/(whats.?app|telepon|phone|sms)/i.test(method) && contact.replace(/\D/g, '').length < 6) {
+            throw new BadRequestException('Enter a valid phone or WhatsApp number.');
+          }
+          followUpContactMethod = method.slice(0, 30);
+          followUpContact = contact;
+          followUpContactConsent = true;
+        } else if (detail.contactValue?.trim() || detail.consentToContact) {
+          throw new BadRequestException('Contact details should only be supplied when a follow-up contact method is selected.');
+        }
+      } else if (detail.contactValue?.trim() || detail.consentToContact) {
+        throw new BadRequestException('Contact details were supplied for a question that does not request contact information.');
+      }
+
       answerRows.push({ questionId: question.questionId, value: value as Prisma.InputJsonValue });
     }
 
@@ -599,6 +668,9 @@ export class FormBuilderService {
     const feedbackId = 'FT-' + randomUUID().replaceAll('-', '').slice(0, 16).toUpperCase();
     const commentText = textParts.join('\n\n');
     const averageRating = ratings.length ? ratings.reduce((sum, item) => sum + item, 0) / ratings.length : null;
+    const storedAnswers = Object.keys(otherDetailsForStorage).length
+      ? { ...answers, __otherDetails: otherDetailsForStorage }
+      : answers;
     const submitted = await this.prisma.$transaction(async (tx) => {
       const feedback = await tx.feedbackRecord.create({
         data: {
@@ -627,7 +699,10 @@ export class FormBuilderService {
           respondentGroup: distribution.targetGroup,
           feedbackRecordId: feedback.id,
           submittedAt: new Date(),
-          answers: answers as unknown as Prisma.InputJsonValue,
+          answers: storedAnswers as unknown as Prisma.InputJsonValue,
+          followUpContactMethod,
+          followUpContact,
+          followUpContactConsent,
         },
       });
       await tx.adaptiveFormAnswer.createMany({
