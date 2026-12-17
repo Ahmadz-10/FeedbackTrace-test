@@ -1,97 +1,95 @@
 # Student 1 — Adaptive Feedback Form Generation
 
-**Research component:** Sistem Pengelolaan Umpan Balik untuk Quality Assurance yang Berkesinambungan: Komponen Pembuatan Isian Umpan Balik Adaptif dan Tersegmentasi Berbasis Generative AI.
+**Implementation target:** `main` in `Ahmadz-10/FeedbackTrace-test`  
+**Implementation baseline:** 17 December 2026
 
-**Branch:** `feature/student-1-adaptive-form-generation`
+## Current implementation status
 
-## Progress at repository restructure
-
-<badge>Scaffold started · feature implementation not complete</badge>
-
-The shared dashboard now contains an Adaptive Forms workspace scaffold and shared Zod contracts for a generated form, questions, approved findings and follow-up target criteria. There is not yet a production form-generation API, persistence, approval/publishing workflow, eligibility engine, or distribution module. The scaffold must not be counted as a completed form-builder feature.
-
-## Segment checklist
+The first end-to-end implementation is now present in the repository. Student 1 uses the existing dashboard workspace and shared Groq service; it does not replace Student 2's analysis engine or create a second dashboard.
 
 ### Segment 1 — Requirement and Indicator Analysis
-**Status: In progress / specification required**
+**Status: Prototype instrument and mappings implemented; institutional review pending**
 
-- [ ] Verify the institutional context and available public references for EDOM and Layanan Unit.
-- [ ] Keep Layanan Unit as the initial prototype focus; do not claim that a proposed Form 1 is an official UMB questionnaire.
-- [ ] Define the academic-administration service domain and five-to-ten initial service aspects/indicators with the project supervisor.
-- [ ] Define the Form 1 purpose, audience, eligibility pre-check (whether the respondent used the service), rating scale and open-ended prompts.
-- [ ] Distinguish reusable core questions from optional domain-specific questions.
-- [ ] Produce an indicator-to-question mapping and a reviewable Form 1 specification.
+- The Form 1 workspace provides a configurable Layanan Unit / academic-administration service domain and ten seeded service indicators.
+- Each Form 1 question carries one or more indicator IDs; the API rejects unmapped or unapproved mappings.
+- A required service-use screening question is added to Form 1. Respondents who answer that they have not used the service are not allowed to submit.
+- The draft is explicitly a prototype instrument, not an official UMB questionnaire.
+- The EDOM / Layanan Unit institutional questionnaire details still need confirmation from authorized institutional materials and domain-expert review.
 
-**Acceptance:** one Form 1 blueprint exists, every question maps to an indicator, and the instrument is reviewed for clarity, bias, duplication and service-use relevance.
+**Acceptance still pending:** supervisor/domain-expert review of the selected indicators, question clarity, neutrality, bias and relevance.
 
 ### Segment 2 — Initial AI Form Generation
-**Status: Not implemented; shared UI/contracts scaffold only**
+**Status: Implemented; automated CI verification pending**
 
-- [ ] Build a NestJS `FormBuilderModule` under `apps/api/src/form-builder`.
-- [ ] Add a staff-only endpoint to generate Form 1 from objective, service domain and approved indicators.
-- [ ] Reuse the shared `GroqService`; do not create a second Groq client.
-- [ ] Version prompts and record model/prompt/schema metadata.
-- [ ] Validate model output against `formGenerationRequestSchema` / `adaptiveFeedbackFormSchema`.
-- [ ] Return structured question types, options, required flags and indicator mapping.
-- [ ] Add prompt fixtures and unit tests for malformed JSON, invalid question types, duplicates and missing mappings.
-
-**Acceptance:** generated Form 1 is schema-valid, indicator-linked, bounded by the agreed question count and returned without publishing automatically.
+- NestJS `FormBuilderModule` is registered in `AppModule`.
+- Staff-only Form 1 generation reuses the shared `GroqService`.
+- Prompt, provider/model and schema version metadata are recorded.
+- The AI response is parsed and checked against shared Zod contracts and deterministic quality rules.
+- Generation creates a draft only. It does not approve, publish or distribute a form.
+- The Form 1 quality gate checks required open text, duplicate question IDs/wording, choice options and indicator links.
 
 ### Segment 3 — Form Validation and Management
-**Status: Not implemented**
+**Status: Implemented; automated CI verification pending**
 
-- [ ] Design Prisma entities for forms, form versions, questions, status and review history.
-- [ ] Add draft, edited, approved, published and archived states.
-- [ ] Implement staff edit, regenerate, preview, approve and reject actions.
-- [ ] Keep approved versions immutable or create a new version when edited.
-- [ ] Reject questions that are ambiguous, leading, repetitive, biased or unsupported by indicators.
-- [ ] Record the reviewer, timestamp, action and note.
-- [ ] Add API and UI tests for each state transition and unauthorized access.
-
-**Acceptance:** staff can revise and approve a valid form; unapproved forms cannot be distributed.
+- Prisma models and a PostgreSQL migration cover forms, immutable versions, reviews, distributions, responses and answers.
+- Staff can edit into a new version, approve, reject, publish, close distributions and archive forms.
+- Publication is blocked unless the selected version is approved.
+- A currently published version remains available while a replacement draft is being edited; publishing a replacement closes old active distributions.
+- Review events are stored for draft generation, edits, approval, rejection, publication and archiving.
 
 ### Segment 4 — Adaptive Follow-up Form Generation
-**Status: Not implemented; approved-finding contract scaffold exists**
+**Status: Implemented; automated CI verification pending**
 
-- [ ] Consume only the Student 2 approved-finding endpoint and validate with `approvedFeedbackFindingSchema`.
-- [ ] Select issues requiring investigation and create a documented mapping from findings to diagnostic questions.
-- [ ] Generate no more than three follow-up forms for the main demonstration (Form 2A, 2B and 2C).
-- [ ] Cover diagnostic dimensions such as condition, frequency, impact, process and resolution where relevant.
-- [ ] Include related finding IDs and a rationale for each question.
-- [ ] Preserve differences between positive, negative, neutral and minority experiences.
-- [ ] Require staff review before publishing any generated follow-up form.
-
-**Acceptance:** every follow-up question links to an approved finding or approved investigation objective; the system rejects pending/rejected findings and respects the form-count limit.
+- Student 1 reads the existing Student 2 approved-findings endpoint and validates the approved finding contract.
+- The API rechecks the database and accepts only findings whose review status is `approved`.
+- The API enforces a maximum of three follow-up forms and assigns the Form 2A / 2B / 2C identifiers.
+- Every follow-up question must refer to an approved finding; the generated form is still a draft and requires staff approval.
+- Staff selects target groups and records an investigation rationale and eligibility description.
 
 ### Segment 5 — Respondent Segmentation and Distribution
-**Status: Not implemented**
+**Status: Shared group-link prototype implemented; individual eligibility verification intentionally not implemented**
 
-- [ ] Define deterministic eligibility rules for affected students, unaffected users, potentially affected students and previously resolved cases.
-- [ ] Allow overlapping groups when a respondent has multiple relevant service experiences.
-- [ ] Use pseudonymous respondent IDs and store any identity mapping separately with restricted access.
-- [ ] Confirm consent and permitted contact mechanism before linking initial and follow-up rounds.
-- [ ] Support re-recruitment or group-specific links for anonymous Form 1 datasets that have no approved linkage key.
-- [ ] Prevent distribution to respondents who do not meet the approved criteria.
-- [ ] Record distribution status and response links without exposing direct identifiers to the LLM.
+- Form 1 uses a general public bearer link; Form 2 links are created separately for each allowed target group.
+- Random tokens are shown to staff once; only their SHA-256 hashes are stored in the database.
+- Links have expiry and active/closed states. Public pages only resolve currently published versions.
+- The API enforces that a Form 2 distribution selects a target group included in the published form's staff-approved target groups.
+- Respondents do not provide names, NIM, email or phone numbers; direct identity is not included in the LLM prompt or response records.
+- Form 1 and Form 2 responses are not assumed to belong to the same individual.
 
-**Acceptance:** test fixtures demonstrate correct eligible/ineligible decisions, overlapping groups, anonymized records and anonymous-survey fallback.
+**Known limitation:** a group-shared bearer link cannot prove that the person opening it is actually a member of that group. The prototype records the group the staff assigned to the link; it does not verify membership against SSO/student records, nor does it prevent multiple submissions by the same unidentified individual. This matches the agreed anonymous group-link workflow and must be disclosed in the demo.
 
 ### Segment 6 — Integration and Evaluation
-**Status: Not implemented**
+**Status: Student 2 data handoff implemented; end-to-end evaluation pending**
 
-- [ ] Integrate Student 2 finding/target-criteria outputs with the form builder.
-- [ ] Demonstrate Form 1 → initial response → approved findings → Forms 2A/2B/2C → targeted response.
-- [ ] Ask domain experts to assess relevance, clarity, neutrality, indicator alignment and follow-up usefulness.
-- [ ] Test form edit/approve/publish permissions and respondent eligibility rules.
-- [ ] Evaluate usability and end-to-end reliability.
-- [ ] Document limitations, prompt/model versions, test cases and error analysis.
+- Public answers are stored both as typed form answer rows and as Student 2 `FeedbackRecord` rows in a dedicated `FeedbackBatch`.
+- Form ID, question ID/text, response stage, rating, timestamp, follow-up finding code and target group are retained for Student 2.
+- The workspace can close a distribution and enqueue its response batch using the existing Student 2 analysis endpoint.
+- Unit tests cover initial/follow-up form quality gates.
 
-**Acceptance:** the full two-stage form-generation path runs in the demo with staff approval gates and a reproducible evaluation report.
+**Still pending:** successful CI run, deployed database migration, browser-based end-to-end testing with real Groq configuration, domain-expert review, usability evaluation and documented error analysis.
 
-## Individual deliverables
+## API surface introduced
 
-- Form 1 AI generation API and prompt/version documentation.
-- Form management, validation and staff approval interface.
-- Follow-up Form 2A/2B/2C generation.
-- Respondent segmentation and distribution workflow.
-- Contract/integration tests and an expert/usability evaluation report.
+Staff routes (JWT + STAFF/ADMIN):
+- `POST /api/v1/forms/generate`
+- `POST /api/v1/forms/follow-ups/generate`
+- `GET /api/v1/forms` and `GET /api/v1/forms/:formId`
+- `PATCH /api/v1/forms/:formId/versions/:versionId`
+- `POST /api/v1/forms/:formId/approve`
+- `POST /api/v1/forms/:formId/reject`
+- `POST /api/v1/forms/:formId/publish`
+- `POST /api/v1/forms/:formId/archive`
+- `POST /api/v1/forms/:formId/distributions`
+- `POST /api/v1/forms/:formId/distributions/:distributionId/close`
+
+Public routes (scoped bearer token):
+- `GET /api/v1/public/forms/:token`
+- `POST /api/v1/public/forms/:token/responses`
+
+## Remaining release gates
+
+- Verify the new Prisma migration and generated client in CI and the target PostgreSQL environment.
+- Run all API tests, web type-check/build, and browser E2E checks.
+- Review UMB-related indicators and wording with an authorized domain expert; do not label the form an official UMB questionnaire.
+- Test expiry, closed/invalid links, repeated submissions, invalid answers, unauthorized staff actions, and the complete Student 1 → Student 2 loop.
+- Decide whether QR generation is needed for the deployment/demo. No third-party QR service should receive a live bearer token.

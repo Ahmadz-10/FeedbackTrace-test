@@ -35,6 +35,10 @@ export const adaptiveFormQuestionSchema = z.object({
   required: z.boolean().default(true),
   options: z.array(z.string().min(1).max(255)).max(20).default([]),
   relatedFindingIds: z.array(z.string().min(1)).default([]),
+  /** Stable service-indicator IDs; required for every Form 1 question. */
+  indicatorIds: z.array(z.string().min(1).max(120)).default([]),
+  /** Explains the diagnostic intent of a follow-up question. */
+  diagnosticPurpose: z.string().max(1000).optional(),
 });
 
 export const adaptiveFeedbackFormSchema = z.object({
@@ -60,5 +64,6 @@ export const formGenerationRequestSchema = z.object({
 export type RespondentGroupCode = z.infer<typeof respondentGroupCodeSchema>;
 export type ApprovedFeedbackFinding = z.infer<typeof approvedFeedbackFindingSchema>;
 export type FollowUpTargetCriteria = z.infer<typeof followUpTargetCriteriaSchema>;
+export type AdaptiveFormQuestion = z.infer<typeof adaptiveFormQuestionSchema>;
 export type AdaptiveFeedbackForm = z.infer<typeof adaptiveFeedbackFormSchema>;
 export type FormGenerationRequest = z.infer<typeof formGenerationRequestSchema>;

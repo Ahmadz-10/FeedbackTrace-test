@@ -228,3 +228,104 @@ model FindingReview {
   @@index([findingId, createdAt])
   @@map("finding_reviews")
 }
+
+
+// Student 1 owns the adaptive-form lifecycle; respondent responses remain linked
+// to Student 2's existing FeedbackBatch / FeedbackRecord analysis pipeline.
+model AdaptiveForm {
+  id             String                 @id @default(cuid())
+  formCode       String                 @unique @map("form_code") @db.VarChar(40)
+  stage          String                 @db.VarChar(20)
+  serviceDomain  String                 @map("service_domain") @db.VarChar(120)
+  status         String                 @default("draft") @db.VarChar(20)
+  currentVersion Int                    @default(1) @map("current_version")
+  createdBy      Int?                   @map("created_by")
+  metadata       Json?
+  versions       AdaptiveFormVersion[]
+  createdAt      DateTime               @default(now()) @map("created_at")
+  updatedAt      DateTime               @updatedAt @map("updated_at")
+  @@index([stage, status])
+  @@index([createdBy])
+  @@map("adaptive_forms")
+}
+
+model AdaptiveFormVersion {
+  id            String                    @id @default(cuid())
+  formId        String                    @map("form_id")
+  form          AdaptiveForm              @relation(fields: [formId], references: [id], onDelete: Cascade)
+  version       Int
+  schemaVersion String                    @map("schema_version") @db.VarChar(20)
+  promptVersion String?                   @map("prompt_version") @db.VarChar(60)
+  provider      String?                   @db.VarChar(40)
+  modelId       String?                   @map("model_id") @db.VarChar(120)
+  status        String                    @default("draft") @db.VarChar(20)
+  payload       Json
+  approvedAt    DateTime?                 @map("approved_at")
+  publishedAt   DateTime?                 @map("published_at")
+  reviews       AdaptiveFormReview[]
+  distributions AdaptiveFormDistribution[]
+  responses     AdaptiveFormResponse[]
+  createdAt     DateTime                  @default(now()) @map("created_at")
+  @@unique([formId, version])
+  @@index([status])
+  @@map("adaptive_form_versions")
+}
+
+model AdaptiveFormReview {
+  id         Int                 @id @default(autoincrement())
+  versionId  String              @map("version_id")
+  version    AdaptiveFormVersion @relation(fields: [versionId], references: [id], onDelete: Cascade)
+  reviewerId Int?                @map("reviewer_id")
+  action     String              @db.VarChar(20)
+  note       String?             @db.Text
+  createdAt  DateTime            @default(now()) @map("created_at")
+  @@index([versionId, createdAt])
+  @@index([reviewerId])
+  @@map("adaptive_form_reviews")
+}
+
+model AdaptiveFormDistribution {
+  id              String                 @id @default(cuid())
+  versionId       String                 @map("version_id")
+  version         AdaptiveFormVersion    @relation(fields: [versionId], references: [id], onDelete: Cascade)
+  tokenHash       String                 @unique @map("token_hash") @db.VarChar(64)
+  tokenSuffix     String                 @map("token_suffix") @db.VarChar(8)
+  targetGroup     String?                @map("target_group") @db.VarChar(50)
+  status          String                 @default("active") @db.VarChar(20)
+  expiresAt       DateTime?              @map("expires_at")
+  feedbackBatchId Int                    @map("feedback_batch_id")
+  responseCount   Int                    @default(0) @map("response_count")
+  createdBy       Int?                   @map("created_by")
+  createdAt       DateTime               @default(now()) @map("created_at")
+  closedAt        DateTime?              @map("closed_at")
+  responses       AdaptiveFormResponse[]
+  @@index([versionId, status])
+  @@index([feedbackBatchId])
+  @@map("adaptive_form_distributions")
+}
+
+model AdaptiveFormResponse {
+  id              String                  @id @default(cuid())
+  distributionId  String                  @map("distribution_id")
+  distribution    AdaptiveFormDistribution @relation(fields: [distributionId], references: [id], onDelete: Cascade)
+  versionId       String                  @map("version_id")
+  version         AdaptiveFormVersion     @relation(fields: [versionId], references: [id], onDelete: Restrict)
+  respondentGroup String?                 @map("respondent_group") @db.VarChar(50)
+  feedbackRecordId Int?                   @unique @map("feedback_record_id")
+  answers         Json
+  answerRows      AdaptiveFormAnswer[]
+  submittedAt     DateTime                @default(now()) @map("submitted_at")
+  @@index([versionId, submittedAt])
+  @@index([distributionId, submittedAt])
+  @@map("adaptive_form_responses")
+}
+
+model AdaptiveFormAnswer {
+  id         Int                  @id @default(autoincrement())
+  responseId String               @map("response_id")
+  response   AdaptiveFormResponse @relation(fields: [responseId], references: [id], onDelete: Cascade)
+  questionId String               @map("question_id") @db.VarChar(80)
+  value      Json
+  @@index([responseId])
+  @@map("adaptive_form_answers")
+}

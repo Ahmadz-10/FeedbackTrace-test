@@ -1,0 +1,522 @@
+import { BadRequestException, ConflictException, Injectable, NotFoundException } from '@nestjs/common';
+import { Prisma } from '@feedbacktrace/database';
+import { z } from 'zod';
+import {
+  adaptiveFeedbackFormSchema,
+  approvedFeedbackFindingSchema,
+  formGenerationRequestSchema,
+  followUpTargetCriteriaSchema,
+  type AdaptiveFeedbackForm,
+  type AdaptiveFormQuestion,
+  type RespondentGroupCode,
+} from '@feedbacktrace/contracts';
+import { createHash, randomBytes, randomUUID } from 'node:crypto';
+import { PrismaService } from '../database/prisma.service.js';
+import { GroqService } from '../shared/groq.service.js';
+import { validateAdaptiveFormQuality } from './form-quality.js';
+
+const PROMPT_VERSION = 'student1-adaptive-form-v1.0';
+const SCHEMA_VERSION = '1.1';
+const FOLLOW_UP_CODES = ['FORM-2A', 'FORM-2B', 'FORM-2C'];
+
+type StaffActor = { id: number };
+type CreateDistributionInput = { targetGroup?: RespondentGroupCode | null; expiresInDays?: number };
+type PublicAnswerInput = { answers: Record<string, unknown> };
+
+@Injectable()
+export class FormBuilderService {
+  constructor(private readonly prisma: PrismaService, private readonly groq: GroqService) {}
+
+  private async createFormRecord(
+    form: AdaptiveFeedbackForm,
+    serviceDomain: string,
+    actorId: number,
+    modelId: string,
+    approvedIndicators: string[] = [],
+    targetCriteria?: unknown,
+  ) {
+    return this.prisma.adaptiveForm.create({
+      data: {
+        formCode: 'FT-' + randomUUID().replaceAll('-', '').slice(0, 12).toUpperCase(),
+        stage: form.stage,
+        serviceDomain,
+        status: 'draft',
+        currentVersion: 1,
+        createdBy: actorId,
+        metadata: { approvedIndicators, targetCriteria: targetCriteria ?? null } as Prisma.InputJsonValue,
+        versions: {
+          create: {
+            version: 1,
+            schemaVersion: SCHEMA_VERSION,
+            promptVersion: PROMPT_VERSION,
+            provider: 'groq',
+            modelId,
+            status: 'draft',
+            payload: form as unknown as Prisma.InputJsonValue,
+            reviews: { create: { reviewerId: actorId, action: 'generated', note: 'AI-generated draft; staff review required before publication.' } },
+          },
+        },
+      },
+      include: { versions: true },
+    });
+  }
+
+  async generateInitial(input: Record<string, unknown>, actor: StaffActor) {
+    const request = formGenerationRequestSchema.parse({ ...input, stage: 'initial' });
+    if (!request.indicators.length) throw new BadRequestException('Choose at least one approved service indicator.');
+    const existing = await this.prisma.adaptiveForm.count({ where: { stage: 'initial' } });
+    if (existing) throw new ConflictException('Form 1 already exists. Open it to edit or create a new version.');
+
+    const prompt = [
+      'You design neutral university service-quality survey instruments for the FeedbackTrace prototype.',
+      'Return JSON only, shaped as {"form": { ...adaptiveFeedbackFormSchema }}.',
+      'The form must have stage "initial", formId "FORM-1", targetGroups [], relatedFindingIds [].',
+      'Create no more than ' + request.maximumQuestions + ' questions and include both a 1-to-5 rating and at least one required open-text question.',
+      'Every question must include indicatorIds containing only the supplied indicator IDs. Use question types single_choice, multiple_choice, rating, short_text, long_text.',
+      'Choice questions need 2 or more neutral options. Avoid leading, double-barrelled, duplicate, speculative, or institutionally-official claims.',
+      'The survey is a prototype informed by service quality indicators, not an official UMB questionnaire.',
+    ].join(' ');
+    const result = await this.groq.completeJson(prompt, JSON.stringify({
+      serviceDomain: request.serviceDomain,
+      objective: request.objective,
+      approvedIndicatorIds: request.indicators,
+      maximumQuestions: request.maximumQuestions,
+    }));
+    const parsed = this.parseModelJson(result.content);
+    const form = adaptiveFeedbackFormSchema.parse(parsed.form ?? parsed);
+    const eligibilityQuestion: AdaptiveFormQuestion = {
+      questionId: 'service_use_check',
+      prompt: 'Apakah Anda pernah menggunakan layanan ini dalam periode survei?',
+      questionType: 'single_choice',
+      required: true,
+      options: ['Ya', 'Tidak'],
+      relatedFindingIds: [],
+      indicatorIds: [request.indicators[0]],
+    };
+    const normalized = adaptiveFeedbackFormSchema.parse({
+      ...form,
+      formId: 'FORM-1',
+      stage: 'initial',
+      targetGroups: [],
+      relatedFindingIds: [],
+      questions: [eligibilityQuestion, ...form.questions.filter((question) => question.questionId !== 'service_use_check')],
+    });
+    const issues = validateAdaptiveFormQuality(normalized, request.indicators, []);
+    if (issues.length) throw new BadRequestException({ message: 'The generated Form 1 did not pass the quality gate.', issues });
+    return this.createFormRecord(normalized, request.serviceDomain, actor.id, result.modelId, request.indicators);
+  }
+
+  async generateFollowUps(input: Record<string, unknown>, actor: StaffActor) {
+    const requestSchema = formGenerationRequestSchema.extend({
+      count: z.number().int().min(1).max(3).default(1),
+    });
+    const request = requestSchema.parse({ ...input, stage: 'follow_up' });
+    if (!request.followUpCriteria) throw new BadRequestException('Follow-up target criteria are required.');
+    const criteria = followUpTargetCriteriaSchema.parse(request.followUpCriteria);
+    const existingCount = await this.prisma.adaptiveForm.count({ where: { stage: 'follow_up' } });
+    if (existingCount + request.count > 3) throw new ConflictException('The demo scope allows a maximum of three follow-up forms (2A, 2B and 2C).');
+
+    const rows = await this.prisma.consolidatedFinding.findMany({
+      where: { findingCode: { in: criteria.findingIds }, reviewStatus: 'approved' },
+      select: {
+        findingCode: true, reviewStatus: true, aspectCode: true, issueTitle: true,
+        issueSummary: true, uniqueFeedbackCount: true, sentimentDistribution: true,
+        minorityViews: true, findingType: true,
+      },
+    });
+    const findings = rows.map((row) => approvedFeedbackFindingSchema.parse({
+      findingId: row.findingCode,
+      reviewStatus: row.reviewStatus,
+      aspectCode: row.aspectCode,
+      issueTitle: row.issueTitle,
+      issueSummary: row.issueSummary,
+      uniqueFeedbackCount: row.uniqueFeedbackCount,
+      sentimentDistribution: row.sentimentDistribution,
+    }));
+    if (findings.length !== criteria.findingIds.length) {
+      throw new BadRequestException('Only existing staff-approved Student 2 findings can be used to generate follow-up forms.');
+    }
+
+    const prompt = [
+      'You create diagnostic follow-up surveys for a university quality-assurance prototype.',
+      'Return JSON only, shaped as {"forms": [ ...adaptiveFeedbackFormSchema objects ]}.',
+      'Generate exactly ' + request.count + ' distinct follow-up forms, each with 4 to ' + request.maximumQuestions + ' questions.',
+      'Each form must have stage "follow_up", targetGroups exactly equal to the supplied approved target groups,',
+      'and relatedFindingIds drawn only from the supplied approved findings.',
+      'Every question must have non-empty relatedFindingIds and a diagnosticPurpose.',
+      'Ask about condition, frequency, impact, process, reason or resolution where relevant.',
+      'Include at least one required open-text question per form and preserve positive, negative, neutral and minority experiences.',
+      'Do not infer student identity or propose contact details. Model-proposed groups are not permission to contact anyone.',
+      'Use question types single_choice, multiple_choice, rating, short_text, long_text. Choice questions need 2 or more options.',
+    ].join(' ');
+    const result = await this.groq.completeJson(prompt, JSON.stringify({
+      serviceDomain: request.serviceDomain,
+      objective: request.objective,
+      approvedFindings: findings,
+      staffApprovedTargetCriteria: criteria,
+      maximumQuestions: request.maximumQuestions,
+    }));
+    const parsed = this.parseModelJson(result.content);
+    const generated = Array.isArray(parsed.forms) ? parsed.forms : [parsed.form ?? parsed];
+    if (generated.length !== request.count) {
+      throw new BadRequestException('The AI did not return the requested number of follow-up forms. Please retry with a smaller count.');
+    }
+
+    const created = [];
+    for (let index = 0; index < generated.length; index += 1) {
+      const form = adaptiveFeedbackFormSchema.parse(generated[index]);
+      const id = FOLLOW_UP_CODES[existingCount + index];
+      const normalized = adaptiveFeedbackFormSchema.parse({
+        ...form,
+        formId: id,
+        stage: 'follow_up',
+        targetGroups: criteria.targetGroups,
+        relatedFindingIds: criteria.findingIds,
+        questions: form.questions.map((question) => ({
+          ...question,
+          relatedFindingIds: question.relatedFindingIds.length ? question.relatedFindingIds : criteria.findingIds,
+          diagnosticPurpose: question.diagnosticPurpose || 'Investigate the staff-approved finding: ' + criteria.findingIds[0],
+        })),
+      });
+      const issues = validateAdaptiveFormQuality(normalized, [], criteria.findingIds);
+      if (issues.length) throw new BadRequestException({ message: 'A generated follow-up form did not pass the quality gate.', issues });
+      created.push(await this.createFormRecord(normalized, request.serviceDomain, actor.id, result.modelId, [], criteria));
+    }
+    return { count: created.length, forms: created };
+  }
+
+  private parseModelJson(content: string): Record<string, any> {
+    const cleaned = content.trim().replace(/^\u0060\u0060\u0060(?:json)?\s*/i, '').replace(/\s*\u0060\u0060\u0060$/, '');
+    try {
+      const value = JSON.parse(cleaned) as unknown;
+      if (!value || typeof value !== 'object' || Array.isArray(value)) throw new Error('Expected a JSON object.');
+      return value as Record<string, any>;
+    } catch (error) {
+      throw new BadRequestException('The AI response was not valid JSON: ' + (error instanceof Error ? error.message : 'parse failed'));
+    }
+  }
+
+  async listForms() {
+    return this.prisma.adaptiveForm.findMany({
+      orderBy: { updatedAt: 'desc' },
+      include: { versions: { orderBy: { version: 'desc' }, take: 1 } },
+    });
+  }
+
+  async getForm(formId: string) {
+    const form = await this.prisma.adaptiveForm.findUnique({
+      where: { id: formId },
+      include: {
+        versions: {
+          orderBy: { version: 'desc' },
+          include: {
+            reviews: { orderBy: { createdAt: 'desc' } },
+            distributions: { orderBy: { createdAt: 'desc' } },
+          },
+        },
+      },
+    });
+    if (!form) throw new NotFoundException('Form not found.');
+    return form;
+  }
+
+  async editForm(formId: string, versionId: string, rawPayload: unknown, actor: StaffActor) {
+    const form = await this.getForm(formId);
+    const current = form.versions.find((version) => version.id === versionId);
+    if (!current) throw new NotFoundException('Form version not found.');
+    const payload = adaptiveFeedbackFormSchema.parse(rawPayload);
+    if (payload.stage !== form.stage || payload.formId !== (current.payload as any).formId) {
+      throw new BadRequestException('Form stage and stable form ID cannot be changed.');
+    }
+    const nextVersion = form.currentVersion + 1;
+    return this.prisma.$transaction(async (tx) => {
+      const created = await tx.adaptiveFormVersion.create({
+        data: {
+          formId,
+          version: nextVersion,
+          schemaVersion: SCHEMA_VERSION,
+          promptVersion: current.promptVersion,
+          provider: current.provider,
+          modelId: current.modelId,
+          status: 'edited',
+          payload: payload as unknown as Prisma.InputJsonValue,
+        },
+      });
+      await tx.adaptiveForm.update({ where: { id: formId }, data: { currentVersion: nextVersion, status: form.status === 'published' ? 'published' : 'edited' } });
+      await tx.adaptiveFormReview.create({
+        data: { versionId: created.id, reviewerId: actor.id, action: 'edited', note: 'A new immutable form version was created.' },
+      });
+      return created;
+    });
+  }
+
+  async approveForm(formId: string, versionId: string, actor: StaffActor) {
+    const form = await this.getForm(formId);
+    const version = form.versions.find((item) => item.id === versionId);
+    if (!version) throw new NotFoundException('Form version not found.');
+    if (!['draft', 'edited'].includes(version.status)) throw new ConflictException('Only a draft or edited version can be approved.');
+    const payload = adaptiveFeedbackFormSchema.parse(version.payload);
+    const approvedFindingIds = payload.stage === 'follow_up'
+      ? (await this.prisma.consolidatedFinding.findMany({
+          where: { findingCode: { in: payload.relatedFindingIds }, reviewStatus: 'approved' },
+          select: { findingCode: true },
+        })).map((item) => item.findingCode)
+      : [];
+    const metadata = (form.metadata ?? {}) as { approvedIndicators?: unknown };
+    const approvedIndicators = Array.isArray(metadata.approvedIndicators) ? metadata.approvedIndicators.filter((item): item is string => typeof item === 'string') : [];
+    if (payload.stage === 'follow_up' && approvedFindingIds.length !== payload.relatedFindingIds.length) {
+      throw new BadRequestException('The form references a finding that is no longer staff-approved.');
+    }
+    const issues = validateAdaptiveFormQuality(payload, approvedIndicators, approvedFindingIds);
+    if (issues.length) throw new BadRequestException({ message: 'The form cannot be approved until quality issues are resolved.', issues });
+    return this.prisma.$transaction(async (tx) => {
+      const updated = await tx.adaptiveFormVersion.update({ where: { id: versionId }, data: { status: 'approved', approvedAt: new Date() } });
+      await tx.adaptiveForm.update({ where: { id: formId }, data: { status: form.status === 'published' ? 'published' : 'approved' } });
+      await tx.adaptiveFormReview.create({ data: { versionId, reviewerId: actor.id, action: 'approved', note: null } });
+      return updated;
+    });
+  }
+
+  async rejectForm(formId: string, versionId: string, note: string | undefined, actor: StaffActor) {
+    const form = await this.getForm(formId);
+    const version = form.versions.find((item) => item.id === versionId);
+    if (!version) throw new NotFoundException('Form version not found.');
+    if (!['draft', 'edited'].includes(version.status)) throw new ConflictException('Only a draft or edited version can be rejected.');
+    return this.prisma.$transaction(async (tx) => {
+      const updated = await tx.adaptiveFormVersion.update({ where: { id: versionId }, data: { status: form.status === 'published' ? 'published' : 'rejected' } });
+      await tx.adaptiveForm.update({ where: { id: formId }, data: { status: 'rejected' } });
+      await tx.adaptiveFormReview.create({ data: { versionId, reviewerId: actor.id, action: 'rejected', note: note || null } });
+      return updated;
+    });
+  }
+
+  async publishForm(formId: string, versionId: string, actor: StaffActor) {
+    const form = await this.getForm(formId);
+    const version = form.versions.find((item) => item.id === versionId);
+    if (!version) throw new NotFoundException('Form version not found.');
+    if (version.status !== 'approved') throw new ConflictException('Only an approved version can be published.');
+    return this.prisma.$transaction(async (tx) => {
+      await tx.adaptiveFormDistribution.updateMany({ where: { version: { is: { formId } }, status: 'active' }, data: { status: 'closed', closedAt: new Date() } });
+      await tx.adaptiveFormVersion.updateMany({ where: { formId, status: 'published' }, data: { status: 'archived' } });
+      const updated = await tx.adaptiveFormVersion.update({ where: { id: versionId }, data: { status: 'published', publishedAt: new Date() } });
+      await tx.adaptiveForm.update({ where: { id: formId }, data: { status: 'published' } });
+      await tx.adaptiveFormReview.create({ data: { versionId, reviewerId: actor.id, action: 'published', note: null } });
+      return updated;
+    });
+  }
+
+  async archiveForm(formId: string, actor: StaffActor) {
+    const form = await this.getForm(formId);
+    const currentVersion = form.versions[0];
+    return this.prisma.$transaction(async (tx) => {
+      await tx.adaptiveFormDistribution.updateMany({
+        where: { version: { is: { formId } }, status: 'active' },
+        data: { status: 'closed', closedAt: new Date() },
+      });
+      const archived = await tx.adaptiveForm.update({ where: { id: formId }, data: { status: 'archived' } });
+      if (currentVersion) await tx.adaptiveFormReview.create({ data: { versionId: currentVersion.id, reviewerId: actor.id, action: 'archived', note: null } });
+      return archived;
+    });
+  }
+
+  async createDistribution(formId: string, input: CreateDistributionInput, actor: StaffActor) {
+    const form = await this.getForm(formId);
+    if (form.status !== 'published') throw new ConflictException('Only a published form can be distributed.');
+    const version = form.versions.find((item) => item.status === 'published');
+    if (!version) throw new ConflictException('No published form version is available.');
+    const payload = adaptiveFeedbackFormSchema.parse(version.payload);
+    const targetGroup = input.targetGroup ?? null;
+    if (payload.stage === 'initial' && targetGroup) throw new BadRequestException('Form 1 uses one general public link; do not assign a respondent group.');
+    if (payload.stage === 'follow_up' && (!targetGroup || !payload.targetGroups.includes(targetGroup))) {
+      throw new BadRequestException('Choose one target group allowed by this follow-up form.');
+    }
+    const requestedDays = Number(input.expiresInDays ?? 30);
+    const expiresInDays = Number.isFinite(requestedDays) ? Math.max(1, Math.min(90, Math.floor(requestedDays))) : 30;
+    const token = randomBytes(32).toString('base64url');
+    const tokenHash = createHash('sha256').update(token).digest('hex');
+    const now = new Date();
+    const expiresAt = new Date(now.getTime() + expiresInDays * 24 * 60 * 60 * 1000);
+
+    const result = await this.prisma.$transaction(async (tx) => {
+      const batch = await tx.feedbackBatch.create({
+        data: {
+          batchCode: 'FORM-' + randomUUID().replaceAll('-', '').slice(0, 12).toUpperCase(),
+          title: payload.title + (targetGroup ? ' · ' + targetGroup : ''),
+          source: 'adaptive_form',
+          surveyPeriod: now.toISOString().slice(0, 10),
+          serviceDomain: form.serviceDomain,
+          createdBy: actor.id,
+          status: 'pending',
+          stats: { totalFeedbacks: 0, processedFeedbacks: 0, progressPercent: 0 },
+        },
+      });
+      const distribution = await tx.adaptiveFormDistribution.create({
+        data: {
+          versionId: version.id,
+          tokenHash,
+          tokenSuffix: token.slice(-6),
+          targetGroup,
+          status: 'active',
+          expiresAt,
+          feedbackBatchId: batch.id,
+          createdBy: actor.id,
+        },
+      });
+      return { distribution, batch };
+    });
+    return {
+      distribution: result.distribution,
+      feedbackBatch: { id: result.batch.id, batchCode: result.batch.batchCode },
+      token,
+      publicPath: '/form/' + token,
+    };
+  }
+
+  async closeDistribution(formId: string, distributionId: string) {
+    await this.getForm(formId);
+    const distribution = await this.prisma.adaptiveFormDistribution.findFirst({ where: { id: distributionId, version: { is: { formId } } } });
+    if (!distribution) throw new NotFoundException('Distribution not found.');
+    return this.prisma.adaptiveFormDistribution.update({
+      where: { id: distributionId },
+      data: { status: 'closed', closedAt: new Date() },
+    });
+  }
+
+  private async findActiveDistribution(token: string) {
+    const tokenHash = createHash('sha256').update(token).digest('hex');
+    const distribution = await this.prisma.adaptiveFormDistribution.findUnique({
+      where: { tokenHash },
+      include: { version: { include: { form: true } } },
+    });
+    if (!distribution || distribution.status !== 'active') throw new NotFoundException('This survey link is invalid or has been closed.');
+    if (distribution.expiresAt && distribution.expiresAt.getTime() < Date.now()) {
+      throw new ConflictException('This survey link has expired.');
+    }
+    if (distribution.version.status !== 'published' || distribution.version.form.status !== 'published') {
+      throw new ConflictException('This survey is no longer available.');
+    }
+    return distribution;
+  }
+
+  async getPublicForm(token: string) {
+    const distribution = await this.findActiveDistribution(token);
+    const payload = adaptiveFeedbackFormSchema.parse(distribution.version.payload);
+    return {
+      title: payload.title,
+      description: payload.description,
+      stage: payload.stage,
+      formId: payload.formId,
+      targetGroup: distribution.targetGroup,
+      questions: payload.questions.map((question) => ({
+        questionId: question.questionId,
+        prompt: question.prompt,
+        questionType: question.questionType,
+        required: question.required,
+        options: question.options,
+      })),
+    };
+  }
+
+  async submitPublicResponse(token: string, input: PublicAnswerInput) {
+    const distribution = await this.findActiveDistribution(token);
+    const payload = adaptiveFeedbackFormSchema.parse(distribution.version.payload);
+    const answers = input.answers;
+    if (!answers || typeof answers !== 'object' || Array.isArray(answers)) throw new BadRequestException('Answers must be an object keyed by question ID.');
+    const unknownAnswerIds = Object.keys(answers).filter((questionId) => !payload.questions.some((question) => question.questionId === questionId));
+    if (unknownAnswerIds.length) throw new BadRequestException('The response contains unknown question IDs.');
+    const answerRows: Array<{ questionId: string; value: Prisma.InputJsonValue }> = [];
+    const textParts: string[] = [];
+    const ratings: number[] = [];
+
+    for (const question of payload.questions) {
+      const value = answers[question.questionId];
+      const empty = value === undefined || value === null || value === '' || (Array.isArray(value) && value.length === 0);
+      if (empty && question.required) throw new BadRequestException('Please answer the required question: ' + question.questionId);
+      if (empty) continue;
+      if (question.questionId === 'service_use_check' && value !== 'Ya') {
+        throw new BadRequestException('Survei ini hanya ditujukan bagi responden yang pernah menggunakan layanan terkait.');
+      }
+      if (question.questionType === 'rating') {
+        if (typeof value !== 'number' || !Number.isFinite(value) || value < 1 || value > 5) {
+          throw new BadRequestException('Rating answers must be numbers from 1 to 5.');
+        }
+        ratings.push(value);
+      } else if (question.questionType === 'single_choice') {
+        if (typeof value !== 'string' || !question.options.includes(value)) throw new BadRequestException('A selected option is not valid.');
+      } else if (question.questionType === 'multiple_choice') {
+        if (!Array.isArray(value) || value.some((item) => typeof item !== 'string' || !question.options.includes(item))) {
+          throw new BadRequestException('One or more selected options are not valid.');
+        }
+      } else {
+        if (typeof value !== 'string') throw new BadRequestException('Text answers must be strings.');
+        const limit = question.questionType === 'short_text' ? 500 : 5000;
+        if (value.trim().length > limit) throw new BadRequestException('Text answer exceeds the ' + limit + ' character limit.');
+        if (question.questionType === 'short_text' || question.questionType === 'long_text') {
+          textParts.push(question.prompt + '\n' + value.trim());
+        }
+      }
+      answerRows.push({ questionId: question.questionId, value: value as Prisma.InputJsonValue });
+    }
+
+    if (!textParts.length) throw new BadRequestException('Please provide at least one written response.');
+    const relatedFindingCode = payload.relatedFindingIds[0] ?? null;
+    const formId = payload.formId;
+    const feedbackId = 'FT-' + randomUUID().replaceAll('-', '').slice(0, 16).toUpperCase();
+    const commentText = textParts.join('\n\n');
+    const averageRating = ratings.length ? ratings.reduce((sum, item) => sum + item, 0) / ratings.length : null;
+    const submitted = await this.prisma.$transaction(async (tx) => {
+      const feedback = await tx.feedbackRecord.create({
+        data: {
+          batchId: distribution.feedbackBatchId,
+          feedbackId,
+          feedbackIdGenerated: true,
+          questionId: payload.questions.find((question) => question.questionType === 'long_text' || question.questionType === 'short_text')?.questionId ?? null,
+          questionText: payload.questions.filter((question) => question.questionType === 'long_text' || question.questionType === 'short_text').map((question) => question.prompt).join(' | '),
+          respondentId: null,
+          respondentGroups: distribution.targetGroup ? [distribution.targetGroup] as Prisma.InputJsonValue : Prisma.DbNull,
+          commentText,
+          submittedAt: new Date(),
+          responseStage: payload.stage,
+          formId,
+          respondentGroup: distribution.targetGroup,
+          relatedFindingCode,
+          ratingScore: averageRating,
+          ratingScaleMin: ratings.length ? 1 : null,
+          ratingScaleMax: ratings.length ? 5 : null,
+        },
+      });
+      const response = await tx.adaptiveFormResponse.create({
+        data: {
+          distributionId: distribution.id,
+          versionId: distribution.versionId,
+          respondentGroup: distribution.targetGroup,
+          feedbackRecordId: feedback.id,
+          submittedAt: new Date(),
+          answers: answers as unknown as Prisma.InputJsonValue,
+        },
+      });
+      await tx.adaptiveFormAnswer.createMany({
+        data: answerRows.map((answer) => ({
+          responseId: response.id,
+          questionId: answer.questionId,
+          value: answer.value,
+        })),
+      });
+      await tx.adaptiveFormDistribution.update({
+        where: { id: distribution.id },
+        data: { responseCount: { increment: 1 } },
+      });
+      const batch = await tx.feedbackBatch.findUnique({ where: { id: distribution.feedbackBatchId }, select: { stats: true } });
+      const oldStats = batch?.stats && typeof batch.stats === 'object' && !Array.isArray(batch.stats)
+        ? batch.stats as Record<string, unknown>
+        : {};
+      const totalFeedbacks = Number(oldStats.totalFeedbacks ?? 0) + 1;
+      await tx.feedbackBatch.update({
+        where: { id: distribution.feedbackBatchId },
+        data: { stats: { ...oldStats, totalFeedbacks, processedFeedbacks: 0, progressPercent: 0 } as Prisma.InputJsonValue },
+      });
+      return response;
+    });
+    return { submitted: true, responseId: submitted.id, message: 'Your response has been recorded.' };
+  }
+}

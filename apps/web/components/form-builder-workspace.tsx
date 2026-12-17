@@ -1,94 +1,567 @@
 'use client';
 
+import { useEffect, useMemo, useState } from 'react';
+import type { AdaptiveFeedbackForm, AdaptiveFormQuestion, RespondentGroupCode } from '@feedbacktrace/contracts';
+import { api } from '@/lib/api';
 import type { Language } from '@/lib/i18n';
 
+type Finding = {
+  findingId: string;
+  reviewStatus: 'approved';
+  aspectCode: string;
+  issueTitle: string;
+  issueSummary: string;
+  uniqueFeedbackCount: number;
+  sentimentDistribution: Record<string, number>;
+};
+type Distribution = {
+  id: string;
+  targetGroup: string | null;
+  tokenSuffix: string;
+  status: string;
+  expiresAt: string | null;
+  feedbackBatchId: number;
+  responseCount: number;
+};
+type FormVersion = {
+  id: string;
+  version: number;
+  status: string;
+  payload: AdaptiveFeedbackForm;
+  modelId: string | null;
+  promptVersion: string | null;
+  createdAt: string;
+  reviews?: Array<{ action: string; note: string | null; createdAt: string }>;
+  distributions?: Distribution[];
+};
+type FormRecord = {
+  id: string;
+  formCode: string;
+  stage: 'initial' | 'follow_up';
+  serviceDomain: string;
+  status: string;
+  currentVersion: number;
+  versions: FormVersion[];
+};
+
+const INDICATORS = [
+  { id: 'procedure_clarity', en: 'Procedure clarity', idLabel: 'Kejelasan prosedur' },
+  { id: 'information_consistency', en: 'Information consistency', idLabel: 'Konsistensi informasi' },
+  { id: 'service_speed', en: 'Service speed and waiting time', idLabel: 'Kecepatan layanan dan waktu tunggu' },
+  { id: 'staff_responsiveness', en: 'Staff responsiveness', idLabel: 'Daya tanggap petugas' },
+  { id: 'staff_professionalism', en: 'Staff professionalism', idLabel: 'Profesionalisme petugas' },
+  { id: 'service_accessibility', en: 'Service accessibility', idLabel: 'Aksesibilitas layanan' },
+  { id: 'digital_service_usability', en: 'Digital service usability', idLabel: 'Kemudahan layanan digital' },
+  { id: 'requirement_clarity', en: 'Requirement clarity', idLabel: 'Kejelasan persyaratan' },
+  { id: 'service_availability', en: 'Service availability', idLabel: 'Ketersediaan layanan' },
+  { id: 'other', en: 'Other service experience', idLabel: 'Pengalaman layanan lainnya' },
+] as const;
+
+const GROUPS: Array<{ code: RespondentGroupCode; en: string; id: string }> = [
+  { code: 'affected_students', en: 'Affected students', id: 'Mahasiswa terdampak' },
+  { code: 'unaffected_users', en: 'Unaffected users', id: 'Pengguna tidak terdampak' },
+  { code: 'potentially_affected_students', en: 'Potentially affected students', id: 'Mahasiswa berpotensi terdampak' },
+  { code: 'previously_resolved_cases', en: 'Previously resolved cases', id: 'Kasus yang sebelumnya terselesaikan' },
+];
+
+function labelStatus(status: string, language: Language) {
+  const map: Record<string, [string, string]> = {
+    draft: ['Draft', 'Draf'], edited: ['Edited', 'Diedit'], approved: ['Approved', 'Disetujui'],
+    published: ['Published', 'Dipublikasikan'], rejected: ['Rejected', 'Ditolak'],
+    archived: ['Archived', 'Diarsipkan'], active: ['Active', 'Aktif'], closed: ['Closed', 'Ditutup'],
+  };
+  return map[status]?.[language === 'id' ? 1 : 0] ?? status;
+}
+
 export function FormBuilderWorkspace({ language }: { language: Language }) {
-  const copy = language === 'id' ? {
+  const id = language === 'id';
+  const copy = id ? {
     eyebrow: 'MAHASISWA 1 · PEMBUATAN FORMULIR ADAPTIF',
-    title: 'Formulir Masukan Adaptif',
-    description: 'Ruang kerja untuk membuat formulir umum dan pertanyaan diagnosis lanjutan berdasarkan temuan yang telah disetujui.',
-    noticeTitle: 'Modul pembuatan formulir masih dalam tahap pengembangan',
-    notice: 'Pembuatan formulir dengan AI, publikasi, segmentasi responden, dan distribusi belum diaktifkan. Halaman ini menyiapkan struktur kerja Mahasiswa 1 yang nantinya akan terhubung melalui kontrak bersama.',
+    title: 'Formulir Umpan Balik Adaptif',
+    description: 'Buat instrumen awal, tindak lanjuti temuan yang disetujui, kelola versi, dan bagikan tautan kepada responden.',
     initial: 'Formulir 1 · Survei Awal',
-    initialDescription: 'Satu formulir umum untuk mengumpulkan penilaian pengalaman layanan dan komentar terbuka.',
-    followup: 'Formulir 2 · Pendalaman Lanjutan',
-    followupDescription: 'Maksimal tiga formulir diagnosis yang dibuat berdasarkan masalah dan kelompok responden yang relevan.',
-    groups: 'Kelompok Responden',
-    groupsDescription: 'Kelompok diusulkan berdasarkan temuan, kemudian diperiksa menggunakan aturan sistem dan persetujuan staf.',
-    affected: 'Mahasiswa Terdampak',
-    affectedDescription: 'Mengalami masalah layanan secara langsung.',
-    unaffected: 'Pengguna Tidak Terdampak',
-    unaffectedDescription: 'Menggunakan layanan yang sama tetapi tidak mengalami masalah.',
-    potentially: 'Mahasiswa yang Berpotensi Terdampak',
-    potentiallyDescription: 'Memiliki konteks penggunaan yang relevan dan mungkin terdampak.',
-    resolved: 'Kasus yang Pernah Diselesaikan',
-    resolvedDescription: 'Pernah mengalami masalah yang sudah diselesaikan.',
-    pending: 'Direncanakan · Belum Terhubung',
-    constraints: 'Cakupan demo: 1 Formulir 1 · maksimal 3 formulir lanjutan · 3–4 kelompok responden.'
+    followup: 'Formulir 2 · Pendalaman Adaptif',
+    createInitial: 'Buat Formulir 1 dengan AI',
+    createFollowup: 'Hasilkan formulir lanjutan',
+    serviceDomain: 'Domain layanan',
+    objective: 'Tujuan formulir',
+    indicators: 'Indikator layanan yang disetujui',
+    findings: 'Temuan Student 2 yang disetujui',
+    groups: 'Kelompok sasaran',
+    count: 'Jumlah formulir (maks. 3)',
+    generate: 'Hasilkan',
+    forms: 'Daftar formulir',
+    version: 'Versi',
+    editTitle: 'Judul formulir',
+    descriptionField: 'Deskripsi',
+    questions: 'Pertanyaan',
+    save: 'Simpan sebagai versi baru',
+    approve: 'Setujui versi',
+    reject: 'Tolak versi',
+    publish: 'Publikasikan',
+    distribute: 'Buat tautan publik',
+    targetGroup: 'Kelompok untuk tautan Form 2',
+    general: 'Semua responden (tautan umum)',
+    links: 'Tautan distribusi',
+    copyLink: 'Salin tautan',
+    copied: 'Tautan disalin.',
+    publicNotice: 'Responden membuka tautan melalui browser tanpa akun atau login.',
+    groupNotice: 'Tautan Form 2 dibagikan khusus kepada kelompok yang dipilih. Tautan ini adalah akses berbasis tautan bersama, bukan verifikasi identitas anggota kelompok.',
+    privacy: 'Tidak meminta nama, NIM, email, atau nomor telepon. Identitas responden tidak dikirim ke AI.',
+    noForms: 'Belum ada formulir. Mulai dengan membuat Formulir 1.',
+    noFindings: 'Belum ada temuan yang disetujui Student 2.',
+    select: 'Pilih formulir untuk melihat detail dan mengelolanya.',
+    loading: 'Memuat...',
+    loadError: 'Tidak dapat memuat data formulir.',
+    noSelection: 'Pilih minimal satu temuan dan satu kelompok sasaran.',
+    review: 'Persetujuan staf wajib dilakukan sebelum formulir dipublikasikan.',
+    analyze: 'Buka batch di Student 2',
+    responseCount: 'Respons masuk',
+    expiry: 'Berlaku sampai',
+    status: 'Status',
+    archive: 'Arsipkan',
+    textType: 'Tipe pertanyaan',
+    required: 'Wajib dijawab',
+    options: 'Opsi jawaban (pisahkan dengan koma)',
+    mapping: 'Terhubung ke indikator/temuan',
+    followupRationale: 'Alasan pendalaman',
+    eligibility: 'Kriteria kelompok sasaran',
+    editQuestion: 'Teks pertanyaan',
+    createLinkHint: 'Publikasikan versi terlebih dahulu agar tautan dapat dibuat.',
+    form1Limit: 'Hanya satu Formulir 1 umum yang aktif pada prototipe.',
+    countHint: 'Setiap formulir lanjutan dibuat sebagai Form 2A, 2B, lalu 2C.',
   } : {
     eyebrow: 'STUDENT 1 · ADAPTIVE FORM GENERATION',
     title: 'Adaptive Feedback Forms',
-    description: 'Workspace for creating a general survey and diagnostic follow-up questions from approved findings.',
-    noticeTitle: 'Form generation module is a development scaffold',
-    notice: 'AI form generation, publishing, respondent segmentation and distribution are not active yet. This page establishes Student 1’s workspace and will connect through the shared contract.',
+    description: 'Create the initial instrument, follow up approved findings, manage versions, and share respondent links.',
     initial: 'Form 1 · Initial Survey',
-    initialDescription: 'One general form to collect service-experience ratings and open-text comments.',
     followup: 'Form 2 · Adaptive Follow-up',
-    followupDescription: 'Up to three diagnostic forms generated from identified issues and relevant respondent groups.',
-    groups: 'Respondent Groups',
-    groupsDescription: 'Groups are proposed from findings, then checked by deterministic system rules and staff approval.',
-    affected: 'Affected Students',
-    affectedDescription: 'Experienced the service issue directly.',
-    unaffected: 'Unaffected Users',
-    unaffectedDescription: 'Used the same service but did not experience the issue.',
-    potentially: 'Potentially Affected Students',
-    potentiallyDescription: 'Have a relevant usage context and may be affected.',
-    resolved: 'Previously Resolved Cases',
-    resolvedDescription: 'Previously experienced an issue that has been resolved.',
-    pending: 'Planned · Not connected',
-    constraints: 'Demo scope: 1 Form 1 · up to 3 follow-up forms · 3–4 respondent groups.'
+    createInitial: 'Generate Form 1 with AI',
+    createFollowup: 'Generate follow-up form(s)',
+    serviceDomain: 'Service domain',
+    objective: 'Form objective',
+    indicators: 'Approved service indicators',
+    findings: 'Approved Student 2 findings',
+    groups: 'Target groups',
+    count: 'Number of forms (max. 3)',
+    generate: 'Generate',
+    forms: 'Forms',
+    version: 'Version',
+    editTitle: 'Form title',
+    descriptionField: 'Description',
+    questions: 'Questions',
+    save: 'Save as a new version',
+    approve: 'Approve version',
+    reject: 'Reject version',
+    publish: 'Publish',
+    distribute: 'Create public link',
+    targetGroup: 'Group for Form 2 link',
+    general: 'All respondents (general link)',
+    links: 'Distribution links',
+    copyLink: 'Copy link',
+    copied: 'Link copied.',
+    publicNotice: 'Respondents open the link in a browser without an account or login.',
+    groupNotice: 'A Form 2 link is shared with the selected target group. This is shared-link access, not individual group-membership verification.',
+    privacy: 'No name, student ID, email, or phone number is requested. Respondent identity is not sent to the AI.',
+    noForms: 'No forms yet. Start by generating Form 1.',
+    noFindings: 'No Student 2 findings have been approved yet.',
+    select: 'Select a form to view details and manage it.',
+    loading: 'Loading...',
+    loadError: 'Unable to load form data.',
+    noSelection: 'Select at least one finding and one target group.',
+    review: 'Staff approval is required before a form can be published.',
+    analyze: 'Open batch in Student 2',
+    responseCount: 'Responses',
+    expiry: 'Expires',
+    status: 'Status',
+    archive: 'Archive',
+    textType: 'Question type',
+    required: 'Required',
+    options: 'Answer options (comma separated)',
+    mapping: 'Linked indicator/finding',
+    followupRationale: 'Reason for investigation',
+    eligibility: 'Target-group eligibility criteria',
+    editQuestion: 'Question text',
+    createLinkHint: 'Publish a version first to create a public link.',
+    form1Limit: 'Only one general Form 1 is supported in this prototype.',
+    countHint: 'Follow-up forms are created as Form 2A, then 2B, then 2C.',
   };
-  const groups = [
-    { name: copy.affected, description: copy.affectedDescription },
-    { name: copy.unaffected, description: copy.unaffectedDescription },
-    { name: copy.potentially, description: copy.potentiallyDescription },
-    { name: copy.resolved, description: copy.resolvedDescription },
-  ];
+
+  const [forms, setForms] = useState<FormRecord[]>([]);
+  const [findings, setFindings] = useState<Finding[]>([]);
+  const [selected, setSelected] = useState<FormRecord | null>(null);
+  const [payload, setPayload] = useState<AdaptiveFeedbackForm | null>(null);
+  const [selectedIndicators, setSelectedIndicators] = useState<string[]>(INDICATORS.map((item) => item.id));
+  const [selectedFindings, setSelectedFindings] = useState<string[]>([]);
+  const [selectedGroups, setSelectedGroups] = useState<RespondentGroupCode[]>(['affected_students']);
+  const [distributionGroup, setDistributionGroup] = useState<RespondentGroupCode | ''>('');
+  const [formCount, setFormCount] = useState(1);
+  const [serviceDomain, setServiceDomain] = useState('Layanan Unit / Administrasi Akademik');
+  const [objective, setObjective] = useState('Mengidentifikasi pengalaman mahasiswa saat menggunakan layanan administrasi akademik, termasuk kejelasan prosedur, waktu tunggu, aksesibilitas, dan tindak lanjut petugas.');
+  const [rationale, setRationale] = useState('Menelusuri lebih lanjut kondisi, frekuensi, dampak, dan proses penyelesaian masalah yang telah disetujui staf.');
+  const [eligibility, setEligibility] = useState('Mahasiswa yang menggunakan layanan terkait dan termasuk kelompok sasaran yang dipilih. Tautan dibagikan oleh staf kepada kelompok tersebut.');
+  const [shareLinks, setShareLinks] = useState<Array<{ url: string; group: string | null; batchId: number; formId: string; distributionId: string }>>([]);
+  const [loading, setLoading] = useState(false);
+  const [error, setError] = useState('');
+  const [message, setMessage] = useState('');
+
+  const latestVersion = selected?.versions[0] ?? null;
+  const savedDistributions = latestVersion?.distributions ?? [];
+  const hasInitial = forms.some((form) => form.stage === 'initial' && form.status !== 'archived');
+
+  async function reload() {
+    const [nextForms, approved] = await Promise.all([
+      api<FormRecord[]>('/api/v1/forms'),
+      api<{ findings: Finding[] }>('/api/v1/feedback-intelligence/findings/approved-for-form-generation'),
+    ]);
+    setForms(nextForms);
+    setFindings(approved.findings ?? []);
+  }
+
+  useEffect(() => {
+    let alive = true;
+    Promise.all([
+      api<FormRecord[]>('/api/v1/forms'),
+      api<{ findings: Finding[] }>('/api/v1/feedback-intelligence/findings/approved-for-form-generation'),
+    ]).then(([nextForms, approved]) => {
+      if (!alive) return;
+      setForms(nextForms);
+      setFindings(approved.findings ?? []);
+    }).catch((reason: unknown) => {
+      if (alive) setError(reason instanceof Error ? reason.message : copy.loadError);
+    });
+    return () => { alive = false; };
+  }, []);
+
+  async function selectForm(formId: string) {
+    setLoading(true);
+    setError('');
+    try {
+      const form = await api<FormRecord>('/api/v1/forms/' + encodeURIComponent(formId));
+      setSelected(form);
+      setPayload(form.versions[0]?.payload ?? null);
+      setDistributionGroup(form.versions[0]?.payload.targetGroups[0] ?? '');
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : copy.loadError);
+    } finally {
+      setLoading(false);
+    }
+  }
+
+  async function perform(action: () => Promise<unknown>, success: string, refreshSelection = true) {
+    const selectedId = refreshSelection ? selected?.id : undefined;
+    setLoading(true); setError(''); setMessage('');
+    try {
+      await action();
+      await reload();
+      if (selectedId) await selectForm(selectedId);
+      setMessage(success);
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : copy.loadError);
+    } finally {
+      setLoading(false);
+    }
+  }
+
+  async function generateInitial() {
+    await perform(async () => {
+      const created = await api<FormRecord>('/api/v1/forms/generate', {
+        method: 'POST',
+        body: JSON.stringify({
+          stage: 'initial',
+          serviceDomain,
+          objective,
+          indicators: selectedIndicators,
+          maximumQuestions: 12,
+        }),
+      });
+      setSelected(created);
+      setPayload(created.versions[0]?.payload ?? null);
+    }, id ? 'Draf Formulir 1 berhasil dibuat.' : 'Form 1 draft created.', false);
+  }
+
+  async function generateFollowup() {
+    if (!selectedFindings.length || !selectedGroups.length) {
+      setError(copy.noSelection);
+      return;
+    }
+    await perform(async () => {
+      const result = await api<{ forms: FormRecord[] }>('/api/v1/forms/follow-ups/generate', {
+        method: 'POST',
+        body: JSON.stringify({
+          stage: 'follow_up',
+          serviceDomain,
+          objective: 'Mendalami temuan Student 2 yang telah disetujui melalui pertanyaan diagnostik yang netral dan dapat ditindaklanjuti.',
+          indicators: [],
+          maximumQuestions: 8,
+          count: formCount,
+          followUpCriteria: {
+            findingIds: selectedFindings,
+            aspectCodes: [...new Set(findings.filter((finding) => selectedFindings.includes(finding.findingId)).map((finding) => finding.aspectCode))],
+            targetGroups: selectedGroups,
+            rationale,
+            eligibilityDescription: eligibility,
+          },
+        }),
+      });
+      const first = result.forms[0];
+      if (first) {
+        setSelected(first);
+        setPayload(first.versions[0]?.payload ?? null);
+      }
+    }, id ? 'Draf formulir lanjutan berhasil dibuat.' : 'Follow-up draft(s) created.', false);
+  }
+
+  function updateQuestion(index: number, patch: Partial<AdaptiveFormQuestion>) {
+    setPayload((current) => current ? ({
+      ...current,
+      questions: current.questions.map((question, questionIndex) => questionIndex === index ? { ...question, ...patch } : question),
+    }) : current);
+  }
+
+  async function saveVersion() {
+    if (!selected || !latestVersion || !payload) return;
+    await perform(async () => {
+      const version = await api<FormVersion>('/api/v1/forms/' + selected.id + '/versions/' + latestVersion.id, {
+        method: 'PATCH',
+        body: JSON.stringify({ payload }),
+      });
+      const fresh = await api<FormRecord>('/api/v1/forms/' + selected.id);
+      setSelected(fresh);
+      setPayload(fresh.versions[0]?.payload ?? version.payload);
+    }, id ? 'Versi baru berhasil disimpan.' : 'New version saved.');
+  }
+
+  async function review(action: 'approve' | 'reject') {
+    if (!selected || !latestVersion) return;
+    const note = action === 'reject' ? window.prompt(id ? 'Catatan penolakan:' : 'Rejection note:') ?? '' : '';
+    await perform(async () => {
+      await api('/api/v1/forms/' + selected.id + '/' + action, {
+        method: 'POST',
+        body: JSON.stringify({ versionId: latestVersion.id, ...(action === 'reject' ? { note } : {}) }),
+      });
+    }, action === 'approve' ? (id ? 'Formulir disetujui.' : 'Form approved.') : (id ? 'Formulir ditolak.' : 'Form rejected.'));
+  }
+
+  async function publish() {
+    if (!selected || !latestVersion) return;
+    await perform(async () => {
+      await api('/api/v1/forms/' + selected.id + '/publish', {
+        method: 'POST',
+        body: JSON.stringify({ versionId: latestVersion.id }),
+      });
+    }, id ? 'Formulir berhasil dipublikasikan.' : 'Form published.');
+  }
+
+  async function createLink() {
+    if (!selected) return;
+    await perform(async () => {
+      const result = await api<{ token: string; publicPath: string; distribution: { id: string }; feedbackBatch: { id: number } }>('/api/v1/forms/' + selected.id + '/distributions', {
+        method: 'POST',
+        body: JSON.stringify({ targetGroup: selected.stage === 'follow_up' ? distributionGroup : null, expiresInDays: 30 }),
+      });
+      const url = window.location.origin + result.publicPath;
+      setShareLinks((current) => [{ url, group: selected.stage === 'follow_up' ? distributionGroup : null, batchId: result.feedbackBatch.id, formId: selected.id, distributionId: result.distribution.id }, ...current]);
+    }, id ? 'Tautan publik berhasil dibuat.' : 'Public link created.');
+  }
+
+  async function closeDistribution(distributionId: string) {
+    if (!selected) return;
+    await perform(async () => {
+      await api('/api/v1/forms/' + selected.id + '/distributions/' + distributionId + '/close', { method: 'POST' });
+    }, id ? 'Tautan distribusi ditutup.' : 'Distribution link closed.');
+  }
+
+  async function submitBatchToStudent2(batchId: number, distributionId?: string) {
+    await perform(async () => {
+      if (selected?.id && distributionId) {
+        await api('/api/v1/forms/' + selected.id + '/distributions/' + distributionId + '/close', { method: 'POST' });
+      }
+      await api('/api/v1/feedback-intelligence/batches/' + batchId + '/analyze', { method: 'POST' });
+    }, id ? 'Respons dimasukkan ke antrean analisis Student 2.' : 'Responses queued for Student 2 analysis.');
+  }
+
+  const selectableFindings = useMemo(() => findings, [findings]);
+
   return <>
     <div className="page-heading">
       <div><p className="eyebrow">{copy.eyebrow}</p><h1>{copy.title}</h1><p className="muted">{copy.description}</p></div>
     </div>
-    <div className="taskb-preview-banner">
-      <span className="taskb-preview-mark">i</span>
-      <div><b>{copy.noticeTitle}</b><p>{copy.notice}</p></div>
-    </div>
-    <div className="taskb-ipa-grid">
+    {error && <div className="alert error">{error}</div>}
+    {message && <div className="alert success">{message}</div>}
+    <section className="form-workspace-grid">
+      <div>
+        <section className="panel">
+          <header><h2>{copy.initial}</h2></header>
+          <div className="panel-content">
+            <p className="muted">{copy.form1Limit} {copy.review}</p>
+            <label className="form-workspace-field">{copy.serviceDomain}
+              <input value={serviceDomain} onChange={(event) => setServiceDomain(event.target.value)} maxLength={120} />
+            </label>
+            <label className="form-workspace-field">{copy.objective}
+              <textarea value={objective} onChange={(event) => setObjective(event.target.value)} rows={3} maxLength={2000} />
+            </label>
+            <div className="form-group-title">{copy.indicators}</div>
+            <div className="form-choice-grid">
+              {INDICATORS.map((indicator) => <label key={indicator.id} className="form-check">
+                <input type="checkbox" checked={selectedIndicators.includes(indicator.id)} onChange={(event) => setSelectedIndicators((current) => event.target.checked ? [...current, indicator.id] : current.filter((value) => value !== indicator.id))} />
+                <span>{id ? indicator.idLabel : indicator.en}</span>
+              </label>)}
+            </div>
+            <button className="primary" disabled={loading || hasInitial || !selectedIndicators.length} onClick={() => void generateInitial()}>{loading ? copy.loading : copy.createInitial}</button>
+          </div>
+        </section>
+
+        <section className="panel">
+          <header><h2>{copy.followup}</h2></header>
+          <div className="panel-content">
+            <p className="muted">{copy.review} {copy.countHint}</p>
+            <div className="form-group-title">{copy.findings}</div>
+            {selectableFindings.length === 0 ? <p className="muted">{copy.noFindings}</p> : <div className="form-finding-list">
+              {selectableFindings.map((finding) => <label className="form-check form-finding" key={finding.findingId}>
+                <input type="checkbox" checked={selectedFindings.includes(finding.findingId)} onChange={(event) => setSelectedFindings((current) => event.target.checked ? [...current, finding.findingId] : current.filter((value) => value !== finding.findingId))} />
+                <span><b>{finding.findingId} · {finding.issueTitle}</b><small>{finding.aspectCode} · {finding.uniqueFeedbackCount} {id ? 'masukan' : 'feedback records'}</small><small>{finding.issueSummary}</small></span>
+              </label>)}
+            </div>}
+            <div className="form-group-title">{copy.groups}</div>
+            <div className="form-choice-grid">
+              {GROUPS.map((group) => <label className="form-check" key={group.code}>
+                <input type="checkbox" checked={selectedGroups.includes(group.code)} onChange={(event) => setSelectedGroups((current) => event.target.checked ? [...current, group.code] : current.filter((value) => value !== group.code))} />
+                <span>{id ? group.id : group.en}</span>
+              </label>)}
+            </div>
+            <div className="form-field-grid">
+              <label className="form-workspace-field">{copy.count}
+                <select value={formCount} onChange={(event) => setFormCount(Number(event.target.value))}>
+                  <option value={1}>1</option><option value={2}>2</option><option value={3}>3</option>
+                </select>
+              </label>
+            </div>
+            <label className="form-workspace-field">{copy.followupRationale}
+              <textarea value={rationale} onChange={(event) => setRationale(event.target.value)} rows={2} />
+            </label>
+            <label className="form-workspace-field">{copy.eligibility}
+              <textarea value={eligibility} onChange={(event) => setEligibility(event.target.value)} rows={2} />
+            </label>
+            <button className="primary" disabled={loading || !selectableFindings.length} onClick={() => void generateFollowup()}>{loading ? copy.loading : copy.generate}</button>
+          </div>
+        </section>
+      </div>
+
       <section className="panel">
-        <header><h2>{copy.initial}</h2></header>
+        <header><h2>{copy.forms}</h2></header>
         <div className="panel-content">
-          <p>{copy.initialDescription}</p>
-          <div className="taskb-gate-item"><span className="status pending">{copy.pending}</span><b>Pengalaman layanan umum</b><small>Indikator, skala penilaian, dan pertanyaan terbuka akan ditentukan pada Segmen 1.</small></div>
+          {forms.length === 0 ? <p className="muted">{copy.noForms}</p> : <div className="form-record-list">
+            {forms.map((form) => <button className={'form-record-card' + (selected?.id === form.id ? ' selected' : '')} key={form.id} onClick={() => void selectForm(form.id)}>
+              <span className="form-record-top"><b>{form.stage === 'initial' ? 'FORM 1' : form.versions[0]?.payload.formId}</b><span className={'status ' + form.status}>{labelStatus(form.status, language)}</span></span>
+              <strong>{form.versions[0]?.payload.title ?? form.formCode}</strong>
+              <small>{form.serviceDomain} · {copy.version} {form.currentVersion}</small>
+            </button>)}
+          </div>}
         </div>
       </section>
+    </section>
+
+    {selected && payload && latestVersion && <>
       <section className="panel">
-        <header><h2>{copy.followup}</h2></header>
+        <header className="form-editor-header">
+          <div><h2>{payload.formId} · {payload.stage === 'initial' ? copy.initial : copy.followup}</h2><p className="muted">{copy.version} {latestVersion.version} · <span className={'status ' + latestVersion.status}>{labelStatus(latestVersion.status, language)}</span> · {latestVersion.modelId ?? 'manual'}</p></div>
+          <span className="status">{copy.status}: {labelStatus(selected.status, language)}</span>
+        </header>
         <div className="panel-content">
-          <p>{copy.followupDescription}</p>
-          <div className="taskb-gate-grid">
-            {['Formulir 2A', 'Formulir 2B', 'Formulir 2C'].map((form) => <div className="taskb-gate-item" key={form}><span className="status pending">{copy.pending}</span><b>{form}</b><small>Contoh struktur formulir diagnosis</small></div>)}
+          <label className="form-workspace-field">{copy.editTitle}
+            <input value={payload.title} onChange={(event) => setPayload({ ...payload, title: event.target.value })} maxLength={255} />
+          </label>
+          <label className="form-workspace-field">{copy.descriptionField}
+            <textarea value={payload.description} onChange={(event) => setPayload({ ...payload, description: event.target.value })} rows={2} maxLength={2000} />
+          </label>
+          <div className="form-group-title">{copy.questions}</div>
+          <div className="form-action-row"><button className="secondary" onClick={() => setPayload({ ...payload, questions: [...payload.questions, {
+            questionId: 'q-' + Date.now(),
+            prompt: id ? 'Pertanyaan baru' : 'New question',
+            questionType: 'long_text',
+            required: true,
+            options: [],
+            relatedFindingIds: payload.stage === 'follow_up' ? payload.relatedFindingIds.slice(0, 1) : [],
+            indicatorIds: payload.stage === 'initial' ? payload.questions[0]?.indicatorIds ?? [] : [],
+            diagnosticPurpose: payload.stage === 'follow_up' ? 'Staff-defined diagnostic question.' : undefined,
+          }] })}>{id ? 'Tambah pertanyaan' : 'Add question'}</button></div>
+          <div className="form-question-list">
+            {payload.questions.map((question, index) => <article className="form-question-card" key={question.questionId}>
+              <div className="form-question-top"><b>{index + 1}. {question.questionId}</b><span className="status">{question.questionType}</span></div>
+              <label className="form-workspace-field">{copy.editQuestion}
+                <textarea value={question.prompt} onChange={(event) => updateQuestion(index, { prompt: event.target.value })} rows={2} />
+              </label>
+              <div className="form-field-grid">
+                <label className="form-workspace-field">{copy.textType}
+                  <select value={question.questionType} onChange={(event) => updateQuestion(index, { questionType: event.target.value as AdaptiveFormQuestion['questionType'], options: ['single_choice', 'multiple_choice'].includes(event.target.value) ? question.options : [] })}>
+                    <option value="rating">Rating</option><option value="single_choice">Single choice</option><option value="multiple_choice">Multiple choice</option><option value="short_text">Short text</option><option value="long_text">Long text</option>
+                  </select>
+                </label>
+                <label className="form-check form-required"><input type="checkbox" checked={question.required} onChange={(event) => updateQuestion(index, { required: event.target.checked })} /><span>{copy.required}</span></label>
+              </div>
+              {['single_choice', 'multiple_choice'].includes(question.questionType) && <label className="form-workspace-field">{copy.options}
+                <input value={question.options.join(', ')} onChange={(event) => updateQuestion(index, { options: event.target.value.split(',').map((option) => option.trim()).filter(Boolean) })} />
+              </label>}
+              {payload.stage === 'initial'
+                ? <label className="form-workspace-field">{id ? 'ID indikator (pisahkan dengan koma)' : 'Indicator IDs (comma separated)'}<input value={question.indicatorIds.join(', ')} onChange={(event) => updateQuestion(index, { indicatorIds: event.target.value.split(',').map((value) => value.trim()).filter(Boolean) })} /></label>
+                : <label className="form-workspace-field">{id ? 'ID temuan terkait (pisahkan dengan koma)' : 'Related finding IDs (comma separated)'}<input value={question.relatedFindingIds.join(', ')} onChange={(event) => updateQuestion(index, { relatedFindingIds: event.target.value.split(',').map((value) => value.trim()).filter(Boolean) })} /></label>}
+              <div className="form-action-row">
+                <button className="secondary" disabled={index === 0} onClick={() => setPayload({ ...payload, questions: payload.questions.map((item, itemIndex, items) => itemIndex === index - 1 ? items[index] : itemIndex === index ? items[index - 1] : item) })}>{id ? 'Naikkan' : 'Move up'}</button>
+                <button className="secondary" disabled={index === payload.questions.length - 1} onClick={() => setPayload({ ...payload, questions: payload.questions.map((item, itemIndex, items) => itemIndex === index + 1 ? items[index] : itemIndex === index ? items[index + 1] : item) })}>{id ? 'Turunkan' : 'Move down'}</button>
+                <button className="secondary" disabled={payload.questions.length <= 1} onClick={() => setPayload({ ...payload, questions: payload.questions.filter((_, itemIndex) => itemIndex !== index) })}>{id ? 'Hapus' : 'Remove'}</button>
+              </div>
+              {question.diagnosticPurpose && <small className="muted">{question.diagnosticPurpose}</small>}
+            </article>)}
+          </div>
+          <p className="muted">{copy.review}</p>
+          {latestVersion.reviews && latestVersion.reviews.length > 0 && <div className="form-review-history">
+            <b>{id ? 'Riwayat peninjauan' : 'Review history'}</b>
+            {latestVersion.reviews.map((review, index) => <small key={index}>{review.action} · {new Date(review.createdAt).toLocaleString(id ? 'id-ID' : 'en-US')}{review.note ? ' · ' + review.note : ''}</small>)}
+          </div>}
+          <div className="form-action-row">
+            <button className="primary" disabled={loading || latestVersion.status === 'published'} onClick={() => void saveVersion()}>{copy.save}</button>
+            <button className="primary" disabled={loading || !['draft', 'edited'].includes(latestVersion.status)} onClick={() => void review('approve')}>{copy.approve}</button>
+            <button className="danger" disabled={loading || !['draft', 'edited'].includes(latestVersion.status)} onClick={() => void review('reject')}>{copy.reject}</button>
+            <button className="primary" disabled={loading || latestVersion.status !== 'approved'} onClick={() => void publish()}>{copy.publish}</button>
+            <button className="danger" disabled={loading || selected.status === 'archived'} onClick={() => void perform(() => api('/api/v1/forms/' + selected.id + '/archive', { method: 'POST' }), id ? 'Formulir diarsipkan.' : 'Form archived.')}>{copy.archive}</button>
           </div>
         </div>
       </section>
-    </div>
-    <section className="panel">
-      <header><h2>{copy.groups}</h2></header>
-      <div className="panel-content">
-        <p className="muted">{copy.groupsDescription}</p>
-        <div className="taskb-gate-grid">
-          {groups.map((group) => <div className="taskb-gate-item" key={group.name}><b>{group.name}</b><small>{group.description}</small></div>)}
+
+      <section className="panel">
+        <header><h2>{copy.links}</h2></header>
+        <div className="panel-content">
+          <p className="muted">{copy.publicNotice}</p>
+          {selected.stage === 'follow_up' && <>
+            <p className="muted">{copy.groupNotice}</p>
+            <label className="form-workspace-field">{copy.targetGroup}
+              <select value={distributionGroup} onChange={(event) => setDistributionGroup(event.target.value as RespondentGroupCode | '')}>
+                <option value="">—</option>
+                {payload.targetGroups.map((group) => <option value={group} key={group}>{GROUPS.find((item) => item.code === group)?.[id ? 'id' : 'en'] ?? group}</option>)}
+              </select>
+            </label>
+          </>}
+          <p className="muted">{copy.privacy}</p>
+          <button className="primary" disabled={loading || selected.status !== 'published' || (selected.stage === 'follow_up' && !distributionGroup)} onClick={() => void createLink()}>{copy.distribute}</button>
+          {selected.status !== 'published' && <p className="muted">{copy.createLinkHint}</p>}
+          {shareLinks.filter((link) => link.formId === selected.id).map((link) => <div className="form-link-card" key={link.url}>
+            <b>{link.group ? (GROUPS.find((item) => item.code === link.group)?.[id ? 'id' : 'en'] ?? link.group) : copy.general}</b>
+            <a href={link.url} target="_blank" rel="noreferrer">{link.url}</a>
+            <div className="form-action-row"><button className="secondary" onClick={() => void navigator.clipboard.writeText(link.url).then(() => setMessage(copy.copied))}>{copy.copyLink}</button></div>
+          </div>)}
+          {savedDistributions.map((distribution) => <div className="form-link-card" key={distribution.id}>
+            <b>{distribution.targetGroup ? (GROUPS.find((item) => item.code === distribution.targetGroup)?.[id ? 'id' : 'en'] ?? distribution.targetGroup) : copy.general}</b>
+            <span className={'status ' + distribution.status}>{labelStatus(distribution.status, language)} · {distribution.responseCount} {copy.responseCount.toLowerCase()}</span>
+            <small>{copy.expiry}: {distribution.expiresAt ? new Date(distribution.expiresAt).toLocaleString(id ? 'id-ID' : 'en-US') : '—'} · Token …{distribution.tokenSuffix}</small>
+            <div className="form-action-row">
+              <button className="secondary" disabled={distribution.status !== 'active'} onClick={() => void closeDistribution(distribution.id)}>{id ? 'Tutup tautan' : 'Close link'}</button>
+              <button className="secondary" disabled={distribution.responseCount === 0} onClick={() => void submitBatchToStudent2(distribution.feedbackBatchId, distribution.id)}>{copy.analyze} · #{distribution.feedbackBatchId}</button>
+            </div>
+          </div>)}
         </div>
-        <p className="taskb-footnote">{copy.constraints}</p>
-      </div>
-    </section>
+      </section>
+    </>}
+    {!selected && <section className="panel"><div className="panel-content"><p className="muted">{copy.select}</p></div></section>}
   </>;
 }

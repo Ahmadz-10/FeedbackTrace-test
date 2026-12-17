@@ -6,9 +6,10 @@ import { SharedModule } from './shared/shared.module.js';
 import { AuthModule } from './auth/auth.module.js';
 import { HealthController } from './health.controller.js';
 import { StudentFeedbackIntelligenceModule } from './student-feedback-intelligence/student-feedback-intelligence.module.js';
+import { FormBuilderModule } from './form-builder/form-builder.module.js';
 
 @Module({
-  imports: [ConfigModule.forRoot({ isGlobal: true, envFilePath: ['../../.env', '.env'] }), DatabaseModule, QueueInfrastructureModule, SharedModule, AuthModule, StudentFeedbackIntelligenceModule],
+  imports: [ConfigModule.forRoot({ isGlobal: true, envFilePath: ['../../.env', '.env'] }), DatabaseModule, QueueInfrastructureModule, SharedModule, AuthModule, StudentFeedbackIntelligenceModule, FormBuilderModule],
   controllers: [HealthController],
 })
 export class AppModule {}
