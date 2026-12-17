@@ -91,8 +91,8 @@ Public routes (scoped bearer token):
 
 ## Remaining release gates
 
-- Verify the new Prisma migration and generated client in CI and the target PostgreSQL environment.
-- Run all API tests, web type-check/build, and browser E2E checks.
+- Apply the new Prisma migration and verify the generated client in the target PostgreSQL deployment (CI migration/build already passed).
+- Run browser-based end-to-end checks with a live Groq key; the CI build, Next.js smoke test and API unit tests already passed.
 - Review UMB-related indicators and wording with an authorized domain expert; do not label the form an official UMB questionnaire.
 - Test expiry, closed/invalid links, repeated submissions, invalid answers, unauthorized staff actions, and the complete Student 1 → Student 2 loop.
 - Add a local QR-code renderer for distribution links before the demo if QR access remains a required acceptance item. Do not send a live bearer token to a third-party QR service.
