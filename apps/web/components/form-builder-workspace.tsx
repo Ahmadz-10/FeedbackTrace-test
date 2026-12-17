@@ -3,6 +3,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import type { AdaptiveFeedbackForm, AdaptiveFormQuestion, RespondentGroupCode } from '@feedbacktrace/contracts';
 import { api } from '@/lib/api';
+import { AppDialog } from '@/components/app-dialog';
 import type { Language } from '@/lib/i18n';
 
 type Finding = {
@@ -98,6 +99,11 @@ export function FormBuilderWorkspace({ language }: { language: Language }) {
     save: 'Simpan sebagai versi baru',
     approve: 'Setujui versi',
     reject: 'Tolak versi',
+    rejectDialogTitle: 'Tolak versi formulir ini?',
+    rejectDialogDescription: 'Tambahkan catatan singkat agar alasan penolakan tercatat dalam riwayat peninjauan. Catatan boleh dikosongkan.',
+    rejectNote: 'Catatan penolakan (opsional)',
+    cancel: 'Batal',
+    confirmReject: 'Tolak versi',
     publish: 'Publikasikan',
     distribute: 'Buat tautan publik',
     targetGroup: 'Kelompok untuk tautan Form 2',
@@ -153,6 +159,11 @@ export function FormBuilderWorkspace({ language }: { language: Language }) {
     save: 'Save as a new version',
     approve: 'Approve version',
     reject: 'Reject version',
+    rejectDialogTitle: 'Reject this form version?',
+    rejectDialogDescription: 'Add a short note so the reason is recorded in the review history. The note is optional.',
+    rejectNote: 'Rejection note (optional)',
+    cancel: 'Cancel',
+    confirmReject: 'Reject version',
     publish: 'Publish',
     distribute: 'Create public link',
     targetGroup: 'Group for Form 2 link',
@@ -204,6 +215,8 @@ export function FormBuilderWorkspace({ language }: { language: Language }) {
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
   const [message, setMessage] = useState('');
+  const [rejectDialogOpen, setRejectDialogOpen] = useState(false);
+  const [rejectNote, setRejectNote] = useState('');
 
   const latestVersion = selected?.versions[0] ?? null;
   const savedDistributions = latestVersion?.distributions ?? [];
@@ -248,7 +261,7 @@ export function FormBuilderWorkspace({ language }: { language: Language }) {
     }
   }
 
-  async function perform(action: () => Promise<unknown>, success: string, refreshSelection = true) {
+  async function perform(action: () => Promise<unknown>, success: string, refreshSelection = true): Promise<boolean> {
     const selectedId = refreshSelection ? selected?.id : undefined;
     setLoading(true); setError(''); setMessage('');
     try {
@@ -256,8 +269,10 @@ export function FormBuilderWorkspace({ language }: { language: Language }) {
       await reload();
       if (selectedId) await selectForm(selectedId);
       setMessage(success);
+      return true;
     } catch (reason) {
       setError(reason instanceof Error ? reason.message : copy.loadError);
+      return false;
     } finally {
       setLoading(false);
     }
@@ -332,15 +347,22 @@ export function FormBuilderWorkspace({ language }: { language: Language }) {
     }, id ? 'Versi baru berhasil disimpan.' : 'New version saved.');
   }
 
-  async function review(action: 'approve' | 'reject') {
-    if (!selected || !latestVersion) return;
-    const note = action === 'reject' ? window.prompt(id ? 'Catatan penolakan:' : 'Rejection note:') ?? '' : '';
-    await perform(async () => {
+  async function review(action: 'approve' | 'reject', note = ''): Promise<boolean> {
+    if (!selected || !latestVersion) return false;
+    return perform(async () => {
       await api('/api/v1/forms/' + selected.id + '/' + action, {
         method: 'POST',
         body: JSON.stringify({ versionId: latestVersion.id, ...(action === 'reject' ? { note } : {}) }),
       });
     }, action === 'approve' ? (id ? 'Formulir disetujui.' : 'Form approved.') : (id ? 'Formulir ditolak.' : 'Form rejected.'));
+  }
+
+  async function rejectVersion() {
+    const saved = await review('reject', rejectNote.trim());
+    if (saved) {
+      setRejectDialogOpen(false);
+      setRejectNote('');
+    }
   }
 
   async function publish() {
@@ -522,7 +544,7 @@ export function FormBuilderWorkspace({ language }: { language: Language }) {
           <div className="form-action-row">
             <button className="primary" disabled={loading || latestVersion.status === 'published'} onClick={() => void saveVersion()}>{copy.save}</button>
             <button className="primary" disabled={loading || !['draft', 'edited'].includes(latestVersion.status)} onClick={() => void review('approve')}>{copy.approve}</button>
-            <button className="danger" disabled={loading || !['draft', 'edited'].includes(latestVersion.status)} onClick={() => void review('reject')}>{copy.reject}</button>
+            <button className="danger" disabled={loading || !['draft', 'edited'].includes(latestVersion.status)} onClick={() => { setRejectNote(''); setRejectDialogOpen(true); }}>{copy.reject}</button>
             <button className="primary" disabled={loading || latestVersion.status !== 'approved'} onClick={() => void publish()}>{copy.publish}</button>
             <button className="danger" disabled={loading || selected.status === 'archived'} onClick={() => void perform(() => api('/api/v1/forms/' + selected.id + '/archive', { method: 'POST' }), id ? 'Formulir diarsipkan.' : 'Form archived.')}>{copy.archive}</button>
           </div>
@@ -563,5 +585,21 @@ export function FormBuilderWorkspace({ language }: { language: Language }) {
       </section>
     </>}
     {!selected && <section className="panel"><div className="panel-content"><p className="muted">{copy.select}</p></div></section>}
+    <AppDialog
+      open={rejectDialogOpen}
+      eyebrow={id ? 'TINJAUAN FORMULIR' : 'FORM REVIEW'}
+      title={copy.rejectDialogTitle}
+      description={copy.rejectDialogDescription}
+      tone="danger"
+      confirmLabel={copy.confirmReject}
+      cancelLabel={copy.cancel}
+      busy={loading}
+      onClose={() => { if (!loading) { setRejectDialogOpen(false); setRejectNote(''); } }}
+      onConfirm={() => void rejectVersion()}
+    >
+      <label className="form-workspace-field app-dialog-field">{copy.rejectNote}
+        <textarea value={rejectNote} onChange={(event) => setRejectNote(event.target.value)} rows={3} maxLength={1000} />
+      </label>
+    </AppDialog>
   </>;
 }

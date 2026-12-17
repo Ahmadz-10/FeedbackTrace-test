@@ -5,6 +5,7 @@ import { api, getToken, setToken } from '@/lib/api';
 import { formatTranslation, translate, translateToken, type Language, type TranslationKey } from '@/lib/i18n';
 import { BatchTable, FindingTable, Pagination, Panel, Stat } from '@/components/student-feedback-intelligence-workspace';
 import { FormBuilderWorkspace } from '@/components/form-builder-workspace';
+import { AppDialog } from '@/components/app-dialog';
 import { ActionCenterPanel, type ActionCenterData } from '@/components/action-center-panel';
 import type { ActionCenterAiSummary } from '@/types/action-center';
 
@@ -223,6 +224,8 @@ export default function HomePage() {
   const [loading, setLoading] = useState(false);
   const [message, setMessage] = useState('');
   const [error, setError] = useState('');
+  const [batchToDelete, setBatchToDelete] = useState<Batch | null>(null);
+  const [deleteDialogError, setDeleteDialogError] = useState('');
 
   const t = (key: TranslationKey) => translate(key, language);
   const tb = (english: string, indonesian: string) => language === 'id' ? indonesian : english;
@@ -476,13 +479,15 @@ export default function HomePage() {
     } finally { setLoading(false); }
   }
 
-  async function deleteBatch(batch: Batch) {
-    const confirmed = window.confirm(
-      formatTranslation(t('deleteConfirm'), { code: batch.batchCode }),
-    );
-    if (!confirmed) return;
+  function deleteBatch(batch: Batch) {
+    setDeleteDialogError('');
+    setBatchToDelete(batch);
+  }
 
-    setLoading(true); setError(''); setMessage('');
+  async function confirmDeleteBatch() {
+    if (!batchToDelete) return;
+    const batch = batchToDelete;
+    setLoading(true); setError(''); setMessage(''); setDeleteDialogError('');
     try {
       const result = await api<{ deletedRecords: number; deletedFindings: number }>(
         '/api/v1/feedback-intelligence/batches/' + batch.id,
@@ -492,14 +497,19 @@ export default function HomePage() {
         setSelectedBatch(null);
         setPage('batches');
       }
+      setBatchToDelete(null);
       setMessage(formatTranslation(t('deletedBatch'), {
         code: batch.batchCode,
         records: result.deletedRecords,
         findings: result.deletedFindings,
       }));
-      await loadWorkspace({ batchPage: 1 });
+      try {
+        await loadWorkspace({ batchPage: 1 });
+      } catch (reason) {
+        setError(reason instanceof Error ? reason.message : t('unableToLoadWorkspace'));
+      }
     } catch (reason) {
-      setError(reason instanceof Error ? reason.message : t('deleteFailed'));
+      setDeleteDialogError(reason instanceof Error ? reason.message : t('deleteFailed'));
     } finally { setLoading(false); }
   }
 
@@ -885,6 +895,21 @@ export default function HomePage() {
         </>}
         {page === 'forms' && <FormBuilderWorkspace language={language} />}
       </section>
+      <AppDialog
+        open={Boolean(batchToDelete)}
+        eyebrow={tb('PERMANENT ACTION', 'TINDAKAN PERMANEN')}
+        title={t('deleteBatchDialogTitle')}
+        description={formatTranslation(t('deleteBatchDialogDescription'), { code: batchToDelete?.batchCode ?? '' })}
+        tone="danger"
+        confirmLabel={t('deletePermanently')}
+        cancelLabel={t('cancelAction')}
+        busy={loading}
+        onClose={() => { if (!loading) { setBatchToDelete(null); setDeleteDialogError(''); } }}
+        onConfirm={() => void confirmDeleteBatch()}
+      >
+        <div className="app-dialog-warning">{t('deleteBatchDialogWarning')}</div>
+        {deleteDialogError && <p className="alert error app-dialog-error">{deleteDialogError}</p>}
+      </AppDialog>
     </main>
   </div>;
 }
