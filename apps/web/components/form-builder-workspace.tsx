@@ -738,8 +738,10 @@ export function FormBuilderWorkspace({ language, onOpenBatch }: {
       confirmLabel={deleteDialogStep === 'second' ? copy.confirmDeleteAgain : copy.confirmDelete}
       cancelLabel={copy.cancel}
       busy={loading}
-      onClose={() => { if (!loading) setDeleteDialogStep('closed'); }}
+      onClose={() => { if (!loading) { setDeleteDialogStep('closed'); setError(''); } }}
       onConfirm={confirmDeleteSelectedForm}
-    />
+    >
+      {error && <p className="alert error app-dialog-error">{error}</p>}
+    </AppDialog>
   </>;
 }
