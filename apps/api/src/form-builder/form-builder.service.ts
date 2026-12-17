@@ -69,21 +69,81 @@ export class FormBuilderService {
 
     const prompt = [
       'You design neutral university service-quality survey instruments for the FeedbackTrace prototype.',
-      'Return JSON only, shaped as {"form": { ...adaptiveFeedbackFormSchema }}.',
-      'The form must have stage "initial", formId "FORM-1", targetGroups [], relatedFindingIds [].',
+      'Return exactly one JSON object and no markdown, with a top-level "form" property.',
+      'The form object MUST use these exact keys: formId, stage, title, description, targetGroups, relatedFindingIds, questions.',
+      'Set formId to "FORM-1", stage to "initial", targetGroups to [], and relatedFindingIds to [].',
+      'Each question MUST use these exact keys: questionId, prompt, questionType, required, options, relatedFindingIds, indicatorIds.',
+      'questionId and prompt must be non-empty strings. questionType must be exactly one of: single_choice, multiple_choice, rating, short_text, long_text.',
+      'required must be boolean. options, relatedFindingIds and indicatorIds must be arrays of strings (use [] when empty).',
       'Create no more than ' + request.maximumQuestions + ' questions and include both a 1-to-5 rating and at least one required open-text question.',
-      'Every question must include indicatorIds containing only the supplied indicator IDs. Use question types single_choice, multiple_choice, rating, short_text, long_text.',
-      'Choice questions need 2 or more neutral options. Avoid leading, double-barrelled, duplicate, speculative, or institutionally-official claims.',
-      'The survey is a prototype informed by service quality indicators, not an official UMB questionnaire.',
+      'Every question must include indicatorIds containing only the supplied indicator IDs. Choice questions need 2 or more neutral options; non-choice questions use options: [].',
+      'Use this exact structural example, replacing the sample wording and IDs: {"form":{"formId":"FORM-1","stage":"initial","title":"Sample title","description":"Sample description","targetGroups":[],"relatedFindingIds":[],"questions":[{"questionId":"q1","prompt":"Sample question?","questionType":"rating","required":true,"options":[],"relatedFindingIds":[],"indicatorIds":["SUPPLIED_INDICATOR_ID"]}]}}.',
+      'Avoid leading, double-barrelled, duplicate, speculative, or institutionally-official claims. This is a prototype, not an official UMB questionnaire.',
     ].join(' ');
-    const result = await this.groq.completeJson(prompt, JSON.stringify({
+    const generationInput = JSON.stringify({
       serviceDomain: request.serviceDomain,
       objective: request.objective,
       approvedIndicatorIds: request.indicators,
       maximumQuestions: request.maximumQuestions,
-    }));
-    const parsed = this.parseModelJson(result.content);
-    const form = adaptiveFeedbackFormSchema.parse(parsed.form ?? parsed);
+    });
+    let result = await this.groq.completeJson(prompt, generationInput);
+    let parsed = this.parseModelJson(result.content);
+    let candidate = parsed.form ?? parsed;
+    let validation = adaptiveFeedbackFormSchema.safeParse(candidate);
+    if (!validation.success) {
+      // JSON mode guarantees valid JSON, not that the model follows our application schema.
+      // Give the provider one schema-focused correction attempt before failing gracefully.
+      const repairPrompt = [
+        'You are correcting a university survey form JSON object.',
+        'Return JSON only with a top-level "form" property and the exact application schema.',
+        'The form keys are formId, stage, title, description, targetGroups, relatedFindingIds, questions.',
+        'Each question keys are questionId, prompt, questionType, required, options, relatedFindingIds, indicatorIds.',
+        'questionType must be one of single_choice, multiple_choice, rating, short_text, long_text.',
+        'Do not rename keys, omit required keys, or return explanatory prose.',
+        'Preserve the survey intent and supplied approved indicators. Use empty arrays for optional array fields.',
+      ].join(' ');
+      const correction = await this.groq.completeJson(repairPrompt, JSON.stringify({
+        originalRequest: JSON.parse(generationInput),
+        invalidGeneratedForm: candidate,
+        schemaErrors: validation.error.issues.map((issue) => ({
+          path: issue.path.join('.'),
+          message: issue.message,
+        })),
+        requiredStructuralExample: {
+          form: {
+            formId: 'FORM-1',
+            stage: 'initial',
+            title: 'Sample title',
+            description: '',
+            targetGroups: [],
+            relatedFindingIds: [],
+            questions: [{
+              questionId: 'q1',
+              prompt: 'Sample question?',
+              questionType: 'rating',
+              required: true,
+              options: [],
+              relatedFindingIds: [],
+              indicatorIds: request.indicators.slice(0, 1),
+            }],
+          },
+        },
+      }));
+      result = correction;
+      parsed = this.parseModelJson(correction.content);
+      candidate = parsed.form ?? parsed;
+      validation = adaptiveFeedbackFormSchema.safeParse(candidate);
+    }
+    if (!validation.success) {
+      throw new BadRequestException({
+        message: 'The AI returned a form that does not match the required form structure after one correction attempt. Please retry generation.',
+        issues: validation.error.issues.map((issue) => ({
+          path: issue.path.join('.'),
+          message: issue.message,
+        })),
+      });
+    }
+    const form = validation.data;
     const eligibilityQuestion: AdaptiveFormQuestion = {
       questionId: 'service_use_check',
       prompt: 'Apakah Anda pernah menggunakan layanan ini dalam periode survei?',
