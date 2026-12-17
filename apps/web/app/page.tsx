@@ -352,6 +352,15 @@ export default function HomePage() {
     } finally { setLoading(false); }
   }
 
+  async function openBatchById(batchId: number) {
+    try {
+      const batch = await api<Batch>('/api/v1/feedback-intelligence/batches/' + batchId);
+      await openBatch(batch);
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : t('unableToLoadBatch'));
+    }
+  }
+
 
   async function generateActionCenterSummary() {
     setActionCenterLoading(true);
@@ -893,7 +902,7 @@ export default function HomePage() {
             <Pagination page={findingPage} totalPages={findingTotalPages} total={findingTotal} onChange={(next) => void loadWorkspace({ findingPage: next })} language={language} />
           </Panel>
         </>}
-        {page === 'forms' && <FormBuilderWorkspace language={language} />}
+        {page === 'forms' && <FormBuilderWorkspace language={language} onOpenBatch={openBatchById} />}
       </section>
       <AppDialog
         open={Boolean(batchToDelete)}
