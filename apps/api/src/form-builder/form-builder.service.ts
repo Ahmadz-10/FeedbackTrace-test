@@ -16,7 +16,7 @@ import { GroqService } from '../shared/groq.service.js';
 import { validateAdaptiveFormQuality } from './form-quality.js';
 import { normalizeAdaptiveFormOutput } from './form-generation-normalizer.js';
 
-const PROMPT_VERSION = 'student1-adaptive-form-v1.0';
+const PROMPT_VERSION = 'student1-adaptive-form-v1.1';
 const SCHEMA_VERSION = '1.1';
 const FOLLOW_UP_CODES = ['FORM-2A', 'FORM-2B', 'FORM-2C'];
 
@@ -83,7 +83,7 @@ export class FormBuilderService {
       'The form object must contain: formId (string), stage (string), title (string), description (string), targetGroups (array), relatedFindingIds (array), and questions (array).',
       'Each question object must use these exact property names: questionId (string), prompt (string), questionType (one of single_choice, multiple_choice, rating, short_text, long_text), required (boolean), options (array of strings), relatedFindingIds (array of strings), and indicatorIds (array of strings).',
       'Example structure: {"form":{"formId":"FORM-1","stage":"initial","title":"Survey title","description":"Survey description","targetGroups":[],"relatedFindingIds":[],"questions":[{"questionId":"q1","prompt":"Question wording","questionType":"rating","required":true,"options":[],"relatedFindingIds":[],"indicatorIds":["approved_indicator_id"]}]}}.',
-      'Never replace property names with synonyms such as id, question_text, type, or choices.
+      'Never replace property names with synonyms such as id, question_text, type, or choices.',
       'The form must have stage "initial", formId "FORM-1", targetGroups [], relatedFindingIds [].',
       'Create no more than ' + request.maximumQuestions + ' questions and include both a 1-to-5 rating and at least one required open-text question.',
       'Every question must include indicatorIds containing only the supplied indicator IDs. Use question types single_choice, multiple_choice, rating, short_text, long_text.',
@@ -169,7 +169,7 @@ export class FormBuilderService {
       'Return exactly one JSON object with a top-level "forms" array. Do not write a schema placeholder or explanatory text.',
       'Every form object must contain: formId (string), stage (string), title (string), description (string), targetGroups (array), relatedFindingIds (array), and questions (array).',
       'Each question object must use these exact property names: questionId (string), prompt (string), questionType (one of single_choice, multiple_choice, rating, short_text, long_text), required (boolean), options (array of strings), relatedFindingIds (array of strings), indicatorIds (array of strings), and diagnosticPurpose (string).',
-      'Never replace property names with synonyms such as id, question_text, type, or choices.
+      'Never replace property names with synonyms such as id, question_text, type, or choices.',
       'Generate exactly ' + request.count + ' distinct follow-up forms, each with 4 to ' + request.maximumQuestions + ' questions.',
       'Each form must have stage "follow_up", targetGroups exactly equal to the supplied approved target groups,',
       'and relatedFindingIds drawn only from the supplied approved findings.',
