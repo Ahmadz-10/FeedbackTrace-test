@@ -295,6 +295,7 @@ model AdaptiveFormDistribution {
   expiresAt       DateTime?              @map("expires_at")
   feedbackBatchId Int                    @map("feedback_batch_id")
   responseCount   Int                    @default(0) @map("response_count")
+  firstOpenedAt   DateTime?              @map("first_opened_at")
   createdBy       Int?                   @map("created_by")
   createdAt       DateTime               @default(now()) @map("created_at")
   closedAt        DateTime?              @map("closed_at")
