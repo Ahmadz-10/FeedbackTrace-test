@@ -136,7 +136,7 @@ export function FormBuilderWorkspace({ language, onOpenBatch }: {
     copied: 'Tautan disalin.',
     publicNotice: 'Responden membuka tautan melalui browser tanpa akun atau login.',
     groupNotice: 'Tautan Form 2 dibagikan khusus kepada kelompok yang dipilih. Tautan ini adalah akses berbasis tautan bersama, bukan verifikasi identitas anggota kelompok.',
-    privacy: 'Tidak meminta nama, NIM, email, atau nomor telepon. Identitas responden tidak dikirim ke AI.',
+    privacy: 'Nama dan NIM tidak diminta. Kontak bersifat opsional dan hanya diminta jika responden memilih metode informasi lanjutan serta menyetujui untuk dihubungi. Kontak disimpan terpisah dan tidak dikirim ke AI.',
     noForms: 'Belum ada formulir. Mulai dengan membuat Formulir 1.',
     noFindings: 'Belum ada temuan yang disetujui Student 2.',
     select: 'Pilih formulir untuk melihat detail dan mengelolanya.',
@@ -196,7 +196,7 @@ export function FormBuilderWorkspace({ language, onOpenBatch }: {
     copied: 'Link copied.',
     publicNotice: 'Respondents open the link in a browser without an account or login.',
     groupNotice: 'A Form 2 link is shared with the selected target group. This is shared-link access, not individual group-membership verification.',
-    privacy: 'No name, student ID, email, or phone number is requested. Respondent identity is not sent to the AI.',
+    privacy: 'Names and student IDs are not requested. Contact details are optional and requested only when respondents choose a follow-up contact method and consent to being contacted. Contact details are stored separately and are not sent to AI.',
     noForms: 'No forms yet. Start by generating Form 1.',
     noFindings: 'No Student 2 findings have been approved yet.',
     select: 'Select a form to view details and manage it.',
@@ -430,8 +430,11 @@ export function FormBuilderWorkspace({ language, onOpenBatch }: {
       if (selected?.id && distributionId && distribution?.status === 'active') {
         await api('/api/v1/forms/' + selected.id + '/distributions/' + distributionId + '/close', { method: 'POST' });
       }
-      await api('/api/v1/feedback-intelligence/batches/' + batchId + '/analyze', { method: 'POST' });
-    }, id ? 'Respons dimasukkan ke antrean analisis Student 2. Membuka batch...' : 'Responses queued for Student 2. Opening batch...');
+      const batch = await api<{ status: string }>('/api/v1/feedback-intelligence/batches/' + batchId);
+      if (!['queueing', 'pending', 'processing', 'completed', 'partially_completed'].includes(batch.status)) {
+        await api('/api/v1/feedback-intelligence/batches/' + batchId + '/analyze', { method: 'POST' });
+      }
+    }, id ? 'Batch siap dibuka di Student 2.' : 'Batch is ready to open in Student 2.');
     if (completed && onOpenBatch) await onOpenBatch(batchId);
   }
 
