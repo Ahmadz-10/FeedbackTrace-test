@@ -1,7 +1,14 @@
 import { describe, expect, it } from 'vitest';
+import {
+  adaptiveFeedbackFormSchema,
+  isContactPreferenceQuestion,
+  isNoContactOption,
+  isOtherOptionLabel,
+} from '@feedbacktrace/contracts';
 import { validateAdaptiveFormQuality } from './form-quality.js';
 
 const initialForm = {
+  language: 'id' as const,
   formId: 'FORM-1',
   stage: 'initial' as const,
   title: 'Initial survey',
@@ -14,6 +21,20 @@ const initialForm = {
     { questionId: 'comment', prompt: 'Please describe your experience.', questionType: 'long_text' as const, required: true, options: [], relatedFindingIds: [], indicatorIds: ['service_speed'] },
   ],
 };
+
+describe('adaptive form respondent helpers', () => {
+  it('defaults legacy forms to Indonesian and recognizes conditional choices', () => {
+    expect(adaptiveFeedbackFormSchema.parse(initialForm).language).toBe('id');
+    expect(isOtherOptionLabel('Lainnya')).toBe(true);
+    expect(isOtherOptionLabel('Other (please specify)')).toBe(true);
+    expect(isContactPreferenceQuestion(
+      'Jika Anda bersedia menerima informasi lanjutan, metode apa yang nyaman?',
+      ['Email', 'WhatsApp', 'Tidak perlu dihubungi'],
+      'contact_method',
+    )).toBe(true);
+    expect(isNoContactOption('Tidak perlu dihubungi')).toBe(true);
+  });
+});
 
 describe('validateAdaptiveFormQuality', () => {
   it('accepts a mapped initial form with an open-text question', () => {

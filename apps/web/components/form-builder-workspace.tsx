@@ -23,6 +23,13 @@ type Distribution = {
   expiresAt: string | null;
   feedbackBatchId: number;
   responseCount: number;
+  responses?: Array<{
+    id: string;
+    followUpContactMethod: string | null;
+    followUpContact: string | null;
+    followUpContactConsent: boolean;
+    submittedAt: string;
+  }>;
 };
 type FormVersion = {
   id: string;
@@ -87,7 +94,10 @@ function displayQuestionId(questionId: string): string {
   return questionId.replace(/^q(?=[0-9_-])/i, 'Q');
 }
 
-export function FormBuilderWorkspace({ language }: { language: Language }) {
+export function FormBuilderWorkspace({ language, onOpenBatch }: {
+  language: Language;
+  onOpenBatch?: (batchId: number) => Promise<void>;
+}) {
   const id = language === 'id';
   const copy = id ? {
     eyebrow: 'MAHASISWA 1 · PEMBUATAN FORMULIR ADAPTIF',
@@ -126,7 +136,7 @@ export function FormBuilderWorkspace({ language }: { language: Language }) {
     copied: 'Tautan disalin.',
     publicNotice: 'Responden membuka tautan melalui browser tanpa akun atau login.',
     groupNotice: 'Tautan Form 2 dibagikan khusus kepada kelompok yang dipilih. Tautan ini adalah akses berbasis tautan bersama, bukan verifikasi identitas anggota kelompok.',
-    privacy: 'Tidak meminta nama, NIM, email, atau nomor telepon. Identitas responden tidak dikirim ke AI.',
+    privacy: 'Nama dan NIM tidak diminta. Kontak bersifat opsional dan hanya diminta jika responden memilih metode informasi lanjutan serta menyetujui untuk dihubungi. Kontak disimpan terpisah dan tidak dikirim ke AI.',
     noForms: 'Belum ada formulir. Mulai dengan membuat Formulir 1.',
     noFindings: 'Belum ada temuan yang disetujui Student 2.',
     select: 'Pilih formulir untuk melihat detail dan mengelolanya.',
@@ -186,7 +196,7 @@ export function FormBuilderWorkspace({ language }: { language: Language }) {
     copied: 'Link copied.',
     publicNotice: 'Respondents open the link in a browser without an account or login.',
     groupNotice: 'A Form 2 link is shared with the selected target group. This is shared-link access, not individual group-membership verification.',
-    privacy: 'No name, student ID, email, or phone number is requested. Respondent identity is not sent to the AI.',
+    privacy: 'Names and student IDs are not requested. Contact details are optional and requested only when respondents choose a follow-up contact method and consent to being contacted. Contact details are stored separately and are not sent to AI.',
     noForms: 'No forms yet. Start by generating Form 1.',
     noFindings: 'No Student 2 findings have been approved yet.',
     select: 'Select a form to view details and manage it.',
@@ -232,7 +242,9 @@ export function FormBuilderWorkspace({ language }: { language: Language }) {
   const [rejectNote, setRejectNote] = useState('');
 
   const latestVersion = selected?.versions[0] ?? null;
-  const savedDistributions = latestVersion?.distributions ?? [];
+  const savedDistributions = selected?.versions.flatMap((version) => version.distributions ?? [])
+    .sort((a, b) => new Date(b.expiresAt ?? 0).getTime() - new Date(a.expiresAt ?? 0).getTime()) ?? [];
+  const isArchived = selected?.status === 'archived';
   const hasInitial = forms.some((form) => form.stage === 'initial' && form.status !== 'archived');
 
   async function reload() {
@@ -297,6 +309,7 @@ export function FormBuilderWorkspace({ language }: { language: Language }) {
         method: 'POST',
         body: JSON.stringify({
           stage: 'initial',
+          language: id ? 'id' : 'en',
           serviceDomain,
           objective,
           indicators: selectedIndicators,
@@ -318,8 +331,11 @@ export function FormBuilderWorkspace({ language }: { language: Language }) {
         method: 'POST',
         body: JSON.stringify({
           stage: 'follow_up',
+          language: id ? 'id' : 'en',
           serviceDomain,
-          objective: 'Mendalami temuan Student 2 yang telah disetujui melalui pertanyaan diagnostik yang netral dan dapat ditindaklanjuti.',
+          objective: id
+            ? 'Mendalami temuan Student 2 yang telah disetujui melalui pertanyaan diagnostik yang netral dan dapat ditindaklanjuti.'
+            : 'Investigate staff-approved Student 2 findings using neutral, actionable diagnostic questions.',
           indicators: [],
           maximumQuestions: 8,
           count: formCount,
@@ -408,12 +424,18 @@ export function FormBuilderWorkspace({ language }: { language: Language }) {
   }
 
   async function submitBatchToStudent2(batchId: number, distributionId?: string) {
-    await perform(async () => {
-      if (selected?.id && distributionId) {
+    if (isArchived) return;
+    const completed = await perform(async () => {
+      const distribution = savedDistributions.find((item) => item.id === distributionId);
+      if (selected?.id && distributionId && distribution?.status === 'active') {
         await api('/api/v1/forms/' + selected.id + '/distributions/' + distributionId + '/close', { method: 'POST' });
       }
-      await api('/api/v1/feedback-intelligence/batches/' + batchId + '/analyze', { method: 'POST' });
-    }, id ? 'Respons dimasukkan ke antrean analisis Student 2.' : 'Responses queued for Student 2 analysis.');
+      const batch = await api<{ status: string }>('/api/v1/feedback-intelligence/batches/' + batchId);
+      if (!['queueing', 'processing', 'completed', 'partially_completed'].includes(batch.status)) {
+        await api('/api/v1/feedback-intelligence/batches/' + batchId + '/analyze', { method: 'POST' });
+      }
+    }, id ? 'Batch siap dibuka di Student 2.' : 'Batch is ready to open in Student 2.');
+    if (completed && onOpenBatch) await onOpenBatch(batchId);
   }
 
   const selectableFindings = useMemo(() => findings, [findings]);
@@ -505,13 +527,13 @@ export function FormBuilderWorkspace({ language }: { language: Language }) {
         </header>
         <div className="panel-content">
           <label className="form-workspace-field">{copy.editTitle}
-            <input value={payload.title} onChange={(event) => setPayload({ ...payload, title: event.target.value })} maxLength={255} />
+            <input disabled={isArchived} value={payload.title} onChange={(event) => setPayload({ ...payload, title: event.target.value })} maxLength={255} />
           </label>
           <label className="form-workspace-field">{copy.descriptionField}
-            <textarea value={payload.description} onChange={(event) => setPayload({ ...payload, description: event.target.value })} rows={2} maxLength={2000} />
+            <textarea disabled={isArchived} value={payload.description} onChange={(event) => setPayload({ ...payload, description: event.target.value })} rows={2} maxLength={2000} />
           </label>
           <div className="form-group-title">{copy.questions}</div>
-          <div className="form-action-row form-question-add-row"><button type="button" className="secondary form-add-question-button" onClick={() => setPayload({ ...payload, questions: [...payload.questions, {
+          <div className="form-action-row form-question-add-row"><button type="button" className="secondary form-add-question-button" disabled={isArchived} onClick={() => setPayload({ ...payload, questions: [...payload.questions, {
             questionId: nextQuestionId(payload.questions),
             prompt: id ? 'Pertanyaan baru' : 'New question',
             questionType: 'long_text',
@@ -528,32 +550,32 @@ export function FormBuilderWorkspace({ language }: { language: Language }) {
             {payload.questions.map((question, index) => <article className="form-question-card" key={question.questionId}>
               <div className="form-question-top"><b>{index + 1}. {displayQuestionId(question.questionId)}</b><span className="status">{question.questionType}</span></div>
               <label className="form-workspace-field">{copy.editQuestion}
-                <textarea value={question.prompt} onChange={(event) => updateQuestion(index, { prompt: event.target.value })} rows={2} />
+                <textarea disabled={isArchived} value={question.prompt} onChange={(event) => updateQuestion(index, { prompt: event.target.value })} rows={2} />
               </label>
               <div className="form-field-grid">
                 <label className="form-workspace-field">{copy.textType}
-                  <select value={question.questionType} onChange={(event) => updateQuestion(index, { questionType: event.target.value as AdaptiveFormQuestion['questionType'], options: ['single_choice', 'multiple_choice'].includes(event.target.value) ? question.options : [] })}>
+                  <select disabled={isArchived} value={question.questionType} onChange={(event) => updateQuestion(index, { questionType: event.target.value as AdaptiveFormQuestion['questionType'], options: ['single_choice', 'multiple_choice'].includes(event.target.value) ? question.options : [] })}>
                     <option value="rating">Rating</option><option value="single_choice">Single choice</option><option value="multiple_choice">Multiple choice</option><option value="short_text">Short text</option><option value="long_text">Long text</option>
                   </select>
                 </label>
-                <label className="form-check form-required"><input type="checkbox" checked={question.required} onChange={(event) => updateQuestion(index, { required: event.target.checked })} /><span>{copy.required}</span></label>
+                <label className="form-check form-required"><input type="checkbox" disabled={isArchived} checked={question.required} onChange={(event) => updateQuestion(index, { required: event.target.checked })} /><span>{copy.required}</span></label>
               </div>
               {['single_choice', 'multiple_choice'].includes(question.questionType) && <label className="form-workspace-field">{copy.options}
-                <input value={question.options.join(', ')} onChange={(event) => updateQuestion(index, { options: event.target.value.split(',').map((option) => option.trim()).filter(Boolean) })} />
+                <input disabled={isArchived} value={question.options.join(', ')} onChange={(event) => updateQuestion(index, { options: event.target.value.split(',').map((option) => option.trim()).filter(Boolean) })} />
               </label>}
               {payload.stage === 'initial'
-                ? <label className="form-workspace-field">{id ? 'ID indikator (pisahkan dengan koma)' : 'Indicator IDs (comma separated)'}<input value={question.indicatorIds.join(', ')} onChange={(event) => updateQuestion(index, { indicatorIds: event.target.value.split(',').map((value) => value.trim()).filter(Boolean) })} /></label>
-                : <label className="form-workspace-field">{id ? 'ID temuan terkait (pisahkan dengan koma)' : 'Related finding IDs (comma separated)'}<input value={question.relatedFindingIds.join(', ')} onChange={(event) => updateQuestion(index, { relatedFindingIds: event.target.value.split(',').map((value) => value.trim()).filter(Boolean) })} /></label>}
+                ? <label className="form-workspace-field">{id ? 'ID indikator (pisahkan dengan koma)' : 'Indicator IDs (comma separated)'}<input disabled={isArchived} value={question.indicatorIds.join(', ')} onChange={(event) => updateQuestion(index, { indicatorIds: event.target.value.split(',').map((value) => value.trim()).filter(Boolean) })} /></label>
+                : <label className="form-workspace-field">{id ? 'ID temuan terkait (pisahkan dengan koma)' : 'Related finding IDs (comma separated)'}<input disabled={isArchived} value={question.relatedFindingIds.join(', ')} onChange={(event) => updateQuestion(index, { relatedFindingIds: event.target.value.split(',').map((value) => value.trim()).filter(Boolean) })} /></label>}
               <div className="form-action-row form-question-actions">
-                <button type="button" className="secondary form-question-action" aria-label={id ? 'Pindahkan pertanyaan ke atas' : 'Move question up'} title={id ? 'Pindahkan ke atas' : 'Move up'} disabled={index === 0} onClick={() => setPayload({ ...payload, questions: payload.questions.map((item, itemIndex, items) => itemIndex === index - 1 ? items[index] : itemIndex === index ? items[index - 1] : item) })}>
+                <button type="button" className="secondary form-question-action" disabled={isArchived || index === 0} aria-label={id ? 'Pindahkan pertanyaan ke atas' : 'Move question up'} title={id ? 'Pindahkan ke atas' : 'Move up'} onClick={() => setPayload({ ...payload, questions: payload.questions.map((item, itemIndex, items) => itemIndex === index - 1 ? items[index] : itemIndex === index ? items[index - 1] : item) })}>
                   <span className="form-question-action-icon" aria-hidden="true">↑</span>
                   {id ? 'Naikkan' : 'Move up'}
                 </button>
-                <button type="button" className="secondary form-question-action" aria-label={id ? 'Pindahkan pertanyaan ke bawah' : 'Move question down'} title={id ? 'Pindahkan ke bawah' : 'Move down'} disabled={index === payload.questions.length - 1} onClick={() => setPayload({ ...payload, questions: payload.questions.map((item, itemIndex, items) => itemIndex === index + 1 ? items[index] : itemIndex === index ? items[index + 1] : item) })}>
+                <button type="button" className="secondary form-question-action" disabled={isArchived || index === payload.questions.length - 1} aria-label={id ? 'Pindahkan pertanyaan ke bawah' : 'Move question down'} title={id ? 'Pindahkan ke bawah' : 'Move down'} onClick={() => setPayload({ ...payload, questions: payload.questions.map((item, itemIndex, items) => itemIndex === index + 1 ? items[index] : itemIndex === index ? items[index + 1] : item) })}>
                   <span className="form-question-action-icon" aria-hidden="true">↓</span>
                   {id ? 'Turunkan' : 'Move down'}
                 </button>
-                <button type="button" className="secondary form-question-action form-question-delete" aria-label={id ? 'Hapus pertanyaan' : 'Delete question'} disabled={payload.questions.length <= 1} onClick={() => setPayload({ ...payload, questions: payload.questions.filter((_, itemIndex) => itemIndex !== index) })}>
+                <button type="button" className="secondary form-question-action form-question-delete" disabled={isArchived || payload.questions.length <= 1} aria-label={id ? 'Hapus pertanyaan' : 'Delete question'} onClick={() => setPayload({ ...payload, questions: payload.questions.filter((_, itemIndex) => itemIndex !== index) })}>
                   <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M4.5 6h11m-9.5 0 .6 10h5.8L13 6M8 6V4.5h4V6m-3 2.5v5m2-5v5" /></svg>
                   {id ? 'Hapus' : 'Remove'}
                 </button>
@@ -561,17 +583,18 @@ export function FormBuilderWorkspace({ language }: { language: Language }) {
               {question.diagnosticPurpose && <small className="muted">{question.diagnosticPurpose}</small>}
             </article>)}
           </div>
+          {isArchived && <div className="form-archived-notice">{id ? 'Formulir ini telah diarsipkan dan bersifat hanya-baca. Buat Formulir 1 baru untuk siklus survei berikutnya.' : 'This form is archived and read-only. Generate a new Form 1 for the next survey cycle.'}</div>}
           <p className="muted">{copy.review}</p>
           {latestVersion.reviews && latestVersion.reviews.length > 0 && <div className="form-review-history">
             <b>{id ? 'Riwayat peninjauan' : 'Review history'}</b>
             {latestVersion.reviews.map((review, index) => <small key={index}>{review.action} · {new Date(review.createdAt).toLocaleString(id ? 'id-ID' : 'en-US')}{review.note ? ' · ' + review.note : ''}</small>)}
           </div>}
           <div className="form-action-row form-review-actions">
-            <button className="primary" disabled={loading || latestVersion.status === 'published'} onClick={() => void saveVersion()}>{copy.save}</button>
-            <button className="primary" disabled={loading || !['draft', 'edited'].includes(latestVersion.status)} onClick={() => void review('approve')}>{copy.approve}</button>
-            <button className="danger" disabled={loading || !['draft', 'edited'].includes(latestVersion.status)} onClick={() => { setError(''); setRejectNote(''); setRejectDialogOpen(true); }}>{copy.reject}</button>
-            <button className="primary" disabled={loading || latestVersion.status !== 'approved'} onClick={() => void publish()}>{copy.publish}</button>
-            <button className="danger" disabled={loading || selected.status === 'archived'} onClick={() => void perform(() => api('/api/v1/forms/' + selected.id + '/archive', { method: 'POST' }), id ? 'Formulir diarsipkan.' : 'Form archived.')}>{copy.archive}</button>
+            <button className="primary" disabled={loading || isArchived} onClick={() => void saveVersion()}>{copy.save}</button>
+            <button className="primary" disabled={loading || isArchived || !['draft', 'edited'].includes(latestVersion.status)} onClick={() => void review('approve')}>{copy.approve}</button>
+            <button className="danger" disabled={loading || isArchived || !['draft', 'edited'].includes(latestVersion.status)} onClick={() => { setError(''); setRejectNote(''); setRejectDialogOpen(true); }}>{copy.reject}</button>
+            <button className="primary" disabled={loading || isArchived || latestVersion.status !== 'approved'} onClick={() => void publish()}>{copy.publish}</button>
+            <button className="danger" disabled={loading || isArchived} onClick={() => void perform(() => api('/api/v1/forms/' + selected.id + '/archive', { method: 'POST' }), id ? 'Formulir diarsipkan.' : 'Form archived.')}>{copy.archive}</button>
           </div>
         </div>
       </section>
@@ -590,20 +613,31 @@ export function FormBuilderWorkspace({ language }: { language: Language }) {
             </label>
           </>}
           <p className="muted">{copy.privacy}</p>
-          <button className="primary" disabled={loading || selected.status !== 'published' || (selected.stage === 'follow_up' && !distributionGroup)} onClick={() => void createLink()}>{copy.distribute}</button>
+          <button className="primary form-distribute-button" disabled={loading || isArchived || selected.status !== 'published' || latestVersion.status !== 'published' || (selected.stage === 'follow_up' && !distributionGroup)} onClick={() => void createLink()}>{copy.distribute}</button>
           {selected.status !== 'published' && <p className="muted">{copy.createLinkHint}</p>}
           {shareLinks.filter((link) => link.formId === selected.id).map((link) => <div className="form-link-card" key={link.url}>
             <b>{link.group ? (GROUPS.find((item) => item.code === link.group)?.[id ? 'id' : 'en'] ?? link.group) : copy.general}</b>
-            <a href={link.url} target="_blank" rel="noreferrer">{link.url}</a>
-            <div className="form-action-row"><button className="secondary" onClick={() => void navigator.clipboard.writeText(link.url).then(() => setMessage(copy.copied))}>{copy.copyLink}</button></div>
+            <a className="form-public-link" href={link.url} target="_blank" rel="noreferrer">{link.url}</a>
+            <div className="form-distribution-actions">
+              <a className="form-button-secondary" href={link.url} target="_blank" rel="noreferrer">{id ? 'Buka tautan' : 'Open link'}</a>
+              <button type="button" className="form-button-secondary" onClick={() => void navigator.clipboard.writeText(link.url).then(() => setMessage(copy.copied))}>{copy.copyLink}</button>
+            </div>
           </div>)}
           {savedDistributions.map((distribution) => <div className="form-link-card" key={distribution.id}>
             <b>{distribution.targetGroup ? (GROUPS.find((item) => item.code === distribution.targetGroup)?.[id ? 'id' : 'en'] ?? distribution.targetGroup) : copy.general}</b>
             <span className={'status ' + distribution.status}>{labelStatus(distribution.status, language)} · {distribution.responseCount} {copy.responseCount.toLowerCase()}</span>
             <small>{copy.expiry}: {distribution.expiresAt ? new Date(distribution.expiresAt).toLocaleString(id ? 'id-ID' : 'en-US') : '—'} · Token …{distribution.tokenSuffix}</small>
-            <div className="form-action-row">
-              <button className="secondary" disabled={distribution.status !== 'active'} onClick={() => void closeDistribution(distribution.id)}>{id ? 'Tutup tautan' : 'Close link'}</button>
-              <button className="secondary" disabled={distribution.responseCount === 0} onClick={() => void submitBatchToStudent2(distribution.feedbackBatchId, distribution.id)}>{copy.analyze} · #{distribution.feedbackBatchId}</button>
+            {distribution.responses && distribution.responses.length > 0 && <div className="form-contact-list">
+              <b>{id ? 'Kontak yang menyetujui informasi lanjutan' : 'Respondents who consented to follow-up contact'}</b>
+              {distribution.responses.map((response) => <div className="form-contact-row" key={response.id}>
+                <span><b>{response.followUpContactMethod}</b><small>{new Date(response.submittedAt).toLocaleString(id ? 'id-ID' : 'en-US')}</small></span>
+                <strong>{response.followUpContact}</strong>
+              </div>)}
+              <small>{id ? 'Informasi kontak hanya ditampilkan kepada staf dan tidak dikirim ke AI.' : 'Contact details are only shown to staff and are never sent to AI.'}</small>
+            </div>}
+            <div className="form-distribution-actions">
+              <button type="button" className="form-button-secondary" disabled={isArchived || distribution.status !== 'active'} onClick={() => void closeDistribution(distribution.id)}>{id ? 'Tutup tautan' : 'Close link'}</button>
+              <button type="button" className="form-button-primary" disabled={distribution.responseCount === 0} onClick={() => void submitBatchToStudent2(distribution.feedbackBatchId, distribution.id)}>{copy.analyze} · #{distribution.feedbackBatchId}</button>
             </div>
           </div>)}
         </div>

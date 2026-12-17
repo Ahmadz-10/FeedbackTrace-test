@@ -11,7 +11,10 @@ export class PublicFormController {
   }
 
   @Post(':token/responses')
-  submit(@Param('token') token: string, @Body() body: { answers: Record<string, unknown> }) {
+  submit(@Param('token') token: string, @Body() body: {
+    answers: Record<string, unknown>;
+    additionalDetails?: Record<string, { otherText?: string; contactValue?: string; consentToContact?: boolean }>;
+  }) {
     return this.forms.submitPublicResponse(token, body);
   }
 }
