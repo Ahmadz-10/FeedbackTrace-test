@@ -431,7 +431,7 @@ export function FormBuilderWorkspace({ language, onOpenBatch }: {
         await api('/api/v1/forms/' + selected.id + '/distributions/' + distributionId + '/close', { method: 'POST' });
       }
       const batch = await api<{ status: string }>('/api/v1/feedback-intelligence/batches/' + batchId);
-      if (!['queueing', 'pending', 'processing', 'completed', 'partially_completed'].includes(batch.status)) {
+      if (!['queueing', 'processing', 'completed'].includes(batch.status)) {
         await api('/api/v1/feedback-intelligence/batches/' + batchId + '/analyze', { method: 'POST' });
       }
     }, id ? 'Batch siap dibuka di Student 2.' : 'Batch is ready to open in Student 2.');
