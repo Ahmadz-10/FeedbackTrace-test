@@ -25,10 +25,11 @@ From the repository root in PowerShell:
 Copy-Item .env.example .env
 ```
 
-Set `JWT_SECRET`, `GROQ_API_KEY`, `STAFF_EMAIL` and `STAFF_PASSWORD` in `.env`. Use a unique staff password of at least 12 characters. The local-only PostgreSQL connection in `.env.example` is:
+Set `DATABASE_TARGET_NAME=feedbacktrace_fresh`, `JWT_SECRET`, `GROQ_API_KEY`, `STAFF_EMAIL` and `STAFF_PASSWORD` in `.env`. The application and migration command refuse to use a database whose actual name does not equal `DATABASE_TARGET_NAME`. Use a unique staff password of at least 12 characters. The local-only PostgreSQL connection in `.env.example` is:
 
 ```dotenv
 DATABASE_URL=postgresql://feedbacktrace:local_dev_only_feedbacktrace@localhost:5433/feedbacktrace_fresh?schema=public
+DATABASE_TARGET_NAME=feedbacktrace_fresh
 ```
 
 Do not reuse this local development password in a hosted environment.
@@ -64,7 +65,7 @@ If port 5433 or 6380 is occupied, change the host port mapping in `docker-compos
 
 ## 2. Railway: provision a separate hosted PostgreSQL service
 
-For the hosted environment, provision a second PostgreSQL service in the same Railway project/environment as the API.
+For the hosted environment, provision a second PostgreSQL service in the same Railway project/environment as the API. Also set `DATABASE_TARGET_NAME` to the new service's `PGDATABASE` reference; the API refuses to start if the actual database name does not match it.
 
 1. In Railway, open the project used by FeedbackTrace and select **New → Database → PostgreSQL**.
 2. Name the new service something unambiguous, for example `FeedbackTrace-Postgres-New`. Do not select, rename or delete the old database service.
@@ -73,9 +74,17 @@ For the hosted environment, provision a second PostgreSQL service in the same Ra
 
    ```dotenv
    DATABASE_URL=${{FeedbackTrace-Postgres-New.DATABASE_URL}}
+   DATABASE_TARGET_NAME=${{FeedbackTrace-Postgres-New.PGDATABASE}}
    ```
 
-5. Add the same reference variable to the **Worker service** if the worker runs as a separate Railway service. API and Worker must use the same new database.
+5. Add both reference variables to the **Worker service** too if the worker runs as a separate Railway service:
+
+   ```dotenv
+   DATABASE_URL=${{FeedbackTrace-Postgres-New.DATABASE_URL}}
+   DATABASE_TARGET_NAME=${{FeedbackTrace-Postgres-New.PGDATABASE}}
+   ```
+
+   API and Worker must use the same new database.
 6. Keep the database private. Services in the same Railway project should use the private `DATABASE_URL` reference; do not use `DATABASE_PUBLIC_URL` for the API/Worker.
 7. In the API service's **Settings → Deploy → Pre-deploy Command**, set:
 
@@ -83,7 +92,7 @@ For the hosted environment, provision a second PostgreSQL service in the same Ra
    npm run db:deploy
    ```
 
-   This applies the checked-in migrations to the new empty database before the API starts. Do not use `prisma migrate reset` or `migrate dev` on the hosted database.
+   The command first verifies that `DATABASE_URL` actually points to the database named by `DATABASE_TARGET_NAME`, then applies the checked-in migrations to the new empty database before the API starts. Do not use `prisma migrate reset` or `migrate dev` on the hosted database.
 8. Set `STAFF_EMAIL`, `STAFF_PASSWORD` (12+ characters) and `STAFF_NAME` as API service variables. For the first deployment only, temporarily use the pre-deploy command `npm run db:deploy && npm run db:seed:staff`; after the staff account is created, change it back to `npm run db:deploy` so routine deployments do not reset the staff password.
 9. Trigger/redeploy the API service and check its deployment logs. The startup log reports the actual database name connected to.
 10. Confirm the API and Worker both reference the new PostgreSQL service. The Vercel web service must only receive `NEXT_PUBLIC_API_URL` pointing to the public API URL; never put `DATABASE_URL` or database credentials in Vercel frontend variables.
@@ -108,8 +117,9 @@ npm run db:studio
 ```
 
 - `db:generate`: regenerate Prisma Client after schema changes.
-- `db:deploy`: apply pending checked-in migrations without dropping data.
-- `db:status`: display migration status for the database currently in `DATABASE_URL`.
+- `db:check`: connect to PostgreSQL and verify that its actual database name matches `DATABASE_TARGET_NAME`.
+- `db:deploy`: verify the target database, then apply pending checked-in migrations without dropping data.
+- `db:status`: verify the target database, then display migration status.
 - `db:studio`: open Prisma Studio for the currently configured database.
 
 Always verify the database name in the API startup log and verify the `DATABASE_URL` target before running migration or seed commands.

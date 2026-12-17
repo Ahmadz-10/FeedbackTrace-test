@@ -63,6 +63,7 @@ jobs:
           --health-retries 10
     env:
       DATABASE_URL: postgresql://feedbacktrace:feedbacktrace@localhost:5432/feedbacktrace?schema=public
+      DATABASE_TARGET_NAME: feedbacktrace
       JWT_SECRET: ci-only-secret-not-used-outside-tests
       GROQ_API_KEY: ci-no-live-inference
       REDIS_HOST: 127.0.0.1
@@ -120,6 +121,7 @@ jobs:
         working-directory: "FeedbackTrace Project/FeedbackTrace-Node"
     env:
       DATABASE_URL: postgresql://feedbacktrace:feedbacktrace@localhost:5432/feedbacktrace?schema=public
+      DATABASE_TARGET_NAME: feedbacktrace
     steps:
       - uses: actions/checkout@v4
         with:

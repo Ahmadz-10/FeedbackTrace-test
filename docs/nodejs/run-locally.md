@@ -30,6 +30,7 @@ The default local database target is a **new isolated PostgreSQL database**:
 
 ```dotenv
 DATABASE_URL=postgresql://feedbacktrace:local_dev_only_feedbacktrace@localhost:5433/feedbacktrace_fresh?schema=public
+DATABASE_TARGET_NAME=feedbacktrace_fresh
 REDIS_HOST=127.0.0.1
 REDIS_PORT=6380
 ```
@@ -56,7 +57,7 @@ The `db:init` command:
 2. Applies all checked-in migrations to the database in `DATABASE_URL`.
 3. Creates or updates the staff account using the values in `.env`.
 
-The API startup log includes the actual PostgreSQL database name. Confirm it reports `feedbacktrace_fresh`.
+The API startup log includes the database name and checks it against `DATABASE_TARGET_NAME`. Confirm it reports `feedbacktrace_fresh`. If the actual database name differs or `DATABASE_TARGET_NAME` is missing, startup and migration checks fail safely.
 
 ## 4. Start the application
 
