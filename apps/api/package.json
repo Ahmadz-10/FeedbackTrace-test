@@ -9,6 +9,7 @@
     "start:prod": "node dist/main.js",
     "start:worker:dev": "nest start --watch --entryFile main.worker",
     "start:worker": "node dist/main.worker.js",
+    "start:all": "node scripts/start-all.mjs",
     "seed:staff": "tsx scripts/create-staff.ts",
     "test": "vitest run",
     "evaluate": "tsx src/student-feedback-intelligence/evaluation/run-evaluation.ts",
@@ -46,7 +47,7 @@
     "@types/express": "^5.0.0",
     "@types/multer": "^2.0.0",
     "@types/node": "^26.6.12",
-    "@types/passport-jwt": "^4.0.1",
+    "@types/passport-jwt": "^4.0.0",
     "typescript": "^5.9.3",
     "vitest": "^5.1.2",
     "tsx": "^4.19.3"
