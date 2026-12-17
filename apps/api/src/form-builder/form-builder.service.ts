@@ -9,6 +9,9 @@ import {
   type AdaptiveFeedbackForm,
   type AdaptiveFormQuestion,
   type RespondentGroupCode,
+  isOtherOptionLabel,
+  isContactPreferenceQuestion,
+  isNoContactOption,
 } from '@feedbacktrace/contracts';
 import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import { PrismaService } from '../database/prisma.service.js';
@@ -22,7 +25,14 @@ const FOLLOW_UP_CODES = ['FORM-2A', 'FORM-2B', 'FORM-2C'];
 
 type StaffActor = { id: number };
 type CreateDistributionInput = { targetGroup?: RespondentGroupCode | null; expiresInDays?: number };
-type PublicAnswerInput = { answers: Record<string, unknown> };
+type PublicAnswerInput = {
+  answers: Record<string, unknown>;
+  additionalDetails?: Record<string, {
+    otherText?: string;
+    contactValue?: string;
+    consentToContact?: boolean;
+  }>;
+};
 
 function firstGeneratedForms(parsed: Record<string, any>): unknown[] {
   const queue: Array<{ value: unknown; depth: number }> = [{ value: parsed, depth: 0 }];
@@ -93,7 +103,7 @@ export class FormBuilderService {
   async generateInitial(input: Record<string, unknown>, actor: StaffActor) {
     const request = formGenerationRequestSchema.parse({ ...input, stage: 'initial' });
     if (!request.indicators.length) throw new BadRequestException('Choose at least one approved service indicator.');
-    const existing = await this.prisma.adaptiveForm.count({ where: { stage: 'initial' } });
+    const existing = await this.prisma.adaptiveForm.count({ where: { stage: 'initial', status: { not: 'archived' } } });
     if (existing) throw new ConflictException('Form 1 already exists. Open it to edit or create a new version.');
 
     const prompt = [
@@ -107,13 +117,16 @@ export class FormBuilderService {
       'Create no more than ' + request.maximumQuestions + ' questions and include both a 1-to-5 rating and at least one required open-text question.',
       'Every question must include indicatorIds containing only the supplied indicator IDs. Use question types single_choice, multiple_choice, rating, short_text, long_text.',
       'Choice questions need 2 or more neutral options. Avoid leading, double-barrelled, duplicate, speculative, or institutionally-official claims.',
+      'Write the form title, description, and every respondent-facing question consistently in ' + (request.language === 'id' ? 'Bahasa Indonesia' : 'English') + '. Do not mix Indonesian and English in the same form.',
       'The survey is a prototype informed by service quality indicators, not an official UMB questionnaire.',
+      'Do not invent mandatory personal identifiers. The fixed optional contact preference question is added by the application and is not sent to the AI.',
     ].join(' ');
     const result = await this.groq.completeJson(prompt, JSON.stringify({
       serviceDomain: request.serviceDomain,
       objective: request.objective,
       approvedIndicatorIds: request.indicators,
       maximumQuestions: request.maximumQuestions,
+      language: request.language,
     }));
     const parsed = this.parseModelJson(result.content);
     let form: AdaptiveFeedbackForm;
@@ -130,22 +143,43 @@ export class FormBuilderService {
         details: error instanceof Error ? error.message : 'Unknown form response validation error.',
       });
     }
+    const isIndonesian = request.language === 'id';
     const eligibilityQuestion: AdaptiveFormQuestion = {
       questionId: 'service_use_check',
-      prompt: 'Apakah Anda pernah menggunakan layanan ini dalam periode survei?',
+      prompt: isIndonesian
+        ? 'Apakah Anda pernah menggunakan layanan ini dalam periode survei?'
+        : 'Have you used this service during the survey period?',
       questionType: 'single_choice',
       required: true,
-      options: ['Ya', 'Tidak'],
+      options: isIndonesian ? ['Ya', 'Tidak'] : ['Yes', 'No'],
+      relatedFindingIds: [],
+      indicatorIds: [request.indicators[0]],
+    };
+    const contactPreferenceQuestion: AdaptiveFormQuestion = {
+      questionId: 'contact_method',
+      prompt: isIndonesian
+        ? 'Jika Anda bersedia menerima informasi lanjutan terkait masukan ini, metode apa yang paling nyaman untuk dihubungi?'
+        : 'If you would like to receive follow-up information about this feedback, which contact method would you prefer?',
+      questionType: 'single_choice',
+      required: false,
+      options: isIndonesian
+        ? ['Email', 'WhatsApp', 'Telepon', 'Tidak perlu dihubungi']
+        : ['Email', 'WhatsApp', 'Phone', 'No follow-up contact needed'],
       relatedFindingIds: [],
       indicatorIds: [request.indicators[0]],
     };
     const normalized = adaptiveFeedbackFormSchema.parse({
       ...form,
+      language: request.language,
       formId: 'FORM-1',
       stage: 'initial',
       targetGroups: [],
       relatedFindingIds: [],
-      questions: [eligibilityQuestion, ...form.questions.filter((question) => question.questionId !== 'service_use_check')],
+      questions: [
+        eligibilityQuestion,
+        contactPreferenceQuestion,
+        ...form.questions.filter((question) => !['service_use_check', 'contact_method'].includes(question.questionId)),
+      ],
     });
     const issues = validateAdaptiveFormQuality(normalized, request.indicators, []);
     if (issues.length) throw new BadRequestException({ message: 'The generated Form 1 did not pass the quality gate.', issues });
@@ -159,8 +193,16 @@ export class FormBuilderService {
     const request = requestSchema.parse({ ...input, stage: 'follow_up' });
     if (!request.followUpCriteria) throw new BadRequestException('Follow-up target criteria are required.');
     const criteria = followUpTargetCriteriaSchema.parse(request.followUpCriteria);
-    const existingCount = await this.prisma.adaptiveForm.count({ where: { stage: 'follow_up' } });
-    if (existingCount + request.count > 3) throw new ConflictException('The demo scope allows a maximum of three follow-up forms (2A, 2B and 2C).');
+    const activeFollowUps = await this.prisma.adaptiveForm.findMany({
+      where: { stage: 'follow_up', status: { not: 'archived' } },
+      include: { versions: { orderBy: { version: 'desc' }, take: 1 } },
+    });
+    const usedFollowUpCodes = new Set(activeFollowUps.map((item) => {
+      const payload = item.versions[0]?.payload as { formId?: unknown } | undefined;
+      return typeof payload?.formId === 'string' ? payload.formId : null;
+    }).filter((value): value is string => Boolean(value)));
+    const freeFollowUpCodes = FOLLOW_UP_CODES.filter((code) => !usedFollowUpCodes.has(code));
+    if (freeFollowUpCodes.length < request.count) throw new ConflictException('The demo scope allows a maximum of three active follow-up forms (2A, 2B and 2C). Archive an existing follow-up form before generating another one.');
 
     const rows = await this.prisma.consolidatedFinding.findMany({
       where: { findingCode: { in: criteria.findingIds }, reviewStatus: 'approved' },
@@ -197,6 +239,7 @@ export class FormBuilderService {
       'Include at least one required open-text question per form and preserve positive, negative, neutral and minority experiences.',
       'Do not infer student identity or propose contact details. Model-proposed groups are not permission to contact anyone.',
       'Use question types single_choice, multiple_choice, rating, short_text, long_text. Choice questions need 2 or more options.',
+      'Write the form title, description, and every respondent-facing question consistently in ' + (request.language === 'id' ? 'Bahasa Indonesia' : 'English') + '. Do not mix Indonesian and English in the same form.',
     ].join(' ');
     const result = await this.groq.completeJson(prompt, JSON.stringify({
       serviceDomain: request.serviceDomain,
@@ -204,6 +247,7 @@ export class FormBuilderService {
       approvedFindings: findings,
       staffApprovedTargetCriteria: criteria,
       maximumQuestions: request.maximumQuestions,
+      language: request.language,
     }));
     const parsed = this.parseModelJson(result.content);
     const generatedValue = firstGeneratedForms(parsed);
@@ -229,9 +273,10 @@ export class FormBuilderService {
           details: error instanceof Error ? error.message : 'Unknown follow-up form response validation error.',
         });
       }
-      const id = FOLLOW_UP_CODES[existingCount + index];
+      const id = freeFollowUpCodes[index];
       const normalized = adaptiveFeedbackFormSchema.parse({
         ...form,
+        language: request.language,
         formId: id,
         stage: 'follow_up',
         targetGroups: criteria.targetGroups,
@@ -275,7 +320,22 @@ export class FormBuilderService {
           orderBy: { version: 'desc' },
           include: {
             reviews: { orderBy: { createdAt: 'desc' } },
-            distributions: { orderBy: { createdAt: 'desc' } },
+            distributions: {
+              orderBy: { createdAt: 'desc' },
+              include: {
+                responses: {
+                  where: { followUpContactConsent: true, followUpContact: { not: null } },
+                  select: {
+                    id: true,
+                    followUpContactMethod: true,
+                    followUpContact: true,
+                    followUpContactConsent: true,
+                    submittedAt: true,
+                  },
+                  orderBy: { submittedAt: 'desc' },
+                },
+              },
+            },
           },
         },
       },
@@ -288,6 +348,7 @@ export class FormBuilderService {
     const form = await this.getForm(formId);
     const current = form.versions.find((version) => version.id === versionId);
     if (!current) throw new NotFoundException('Form version not found.');
+    if (form.status === 'archived') throw new ConflictException('Archived forms are read-only. Generate a new form to continue collecting feedback.');
     const payload = adaptiveFeedbackFormSchema.parse(rawPayload);
     if (payload.stage !== form.stage || payload.formId !== (current.payload as any).formId) {
       throw new BadRequestException('Form stage and stable form ID cannot be changed.');
@@ -318,6 +379,8 @@ export class FormBuilderService {
     const form = await this.getForm(formId);
     const version = form.versions.find((item) => item.id === versionId);
     if (!version) throw new NotFoundException('Form version not found.');
+    if (form.status === 'archived') throw new ConflictException('Archived forms cannot be approved.');
+    if (form.versions[0]?.id !== versionId) throw new ConflictException('Only the latest form version can be approved.');
     if (!['draft', 'edited'].includes(version.status)) throw new ConflictException('Only a draft or edited version can be approved.');
     const payload = adaptiveFeedbackFormSchema.parse(version.payload);
     const approvedFindingIds = payload.stage === 'follow_up'
@@ -345,10 +408,13 @@ export class FormBuilderService {
     const form = await this.getForm(formId);
     const version = form.versions.find((item) => item.id === versionId);
     if (!version) throw new NotFoundException('Form version not found.');
+    if (form.status === 'archived') throw new ConflictException('Archived forms cannot be reviewed.');
+    if (form.versions[0]?.id !== versionId) throw new ConflictException('Only the latest form version can be rejected.');
     if (!['draft', 'edited'].includes(version.status)) throw new ConflictException('Only a draft or edited version can be rejected.');
+    const hasPublishedVersion = form.versions.some((item) => item.id !== versionId && item.status === 'published');
     return this.prisma.$transaction(async (tx) => {
-      const updated = await tx.adaptiveFormVersion.update({ where: { id: versionId }, data: { status: form.status === 'published' ? 'published' : 'rejected' } });
-      await tx.adaptiveForm.update({ where: { id: formId }, data: { status: 'rejected' } });
+      const updated = await tx.adaptiveFormVersion.update({ where: { id: versionId }, data: { status: 'rejected' } });
+      await tx.adaptiveForm.update({ where: { id: formId }, data: { status: hasPublishedVersion ? 'published' : 'rejected' } });
       await tx.adaptiveFormReview.create({ data: { versionId, reviewerId: actor.id, action: 'rejected', note: note || null } });
       return updated;
     });
@@ -358,6 +424,8 @@ export class FormBuilderService {
     const form = await this.getForm(formId);
     const version = form.versions.find((item) => item.id === versionId);
     if (!version) throw new NotFoundException('Form version not found.');
+    if (form.status === 'archived') throw new ConflictException('Archived forms cannot be published.');
+    if (form.versions[0]?.id !== versionId) throw new ConflictException('Only the latest form version can be published.');
     if (version.status !== 'approved') throw new ConflictException('Only an approved version can be published.');
     return this.prisma.$transaction(async (tx) => {
       await tx.adaptiveFormDistribution.updateMany({ where: { version: { is: { formId } }, status: 'active' }, data: { status: 'closed', closedAt: new Date() } });
@@ -371,6 +439,7 @@ export class FormBuilderService {
 
   async archiveForm(formId: string, actor: StaffActor) {
     const form = await this.getForm(formId);
+    if (form.status === 'archived') throw new ConflictException('This form is already archived.');
     const currentVersion = form.versions[0];
     return this.prisma.$transaction(async (tx) => {
       await tx.adaptiveFormDistribution.updateMany({
@@ -386,8 +455,9 @@ export class FormBuilderService {
   async createDistribution(formId: string, input: CreateDistributionInput, actor: StaffActor) {
     const form = await this.getForm(formId);
     if (form.status !== 'published') throw new ConflictException('Only a published form can be distributed.');
-    const version = form.versions.find((item) => item.status === 'published');
-    if (!version) throw new ConflictException('No published form version is available.');
+    if (form.status === 'archived') throw new ConflictException('Archived forms cannot be distributed.');
+    const version = form.versions[0];
+    if (!version || version.status !== 'published') throw new ConflictException('Publish the latest approved version before creating a distribution link.');
     const payload = adaptiveFeedbackFormSchema.parse(version.payload);
     const targetGroup = input.targetGroup ?? null;
     if (payload.stage === 'initial' && targetGroup) throw new BadRequestException('Form 1 uses one general public link; do not assign a respondent group.');
@@ -470,6 +540,7 @@ export class FormBuilderService {
       description: payload.description,
       stage: payload.stage,
       formId: payload.formId,
+      language: payload.language,
       targetGroup: distribution.targetGroup,
       questions: payload.questions.map((question) => ({
         questionId: question.questionId,
