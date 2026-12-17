@@ -439,19 +439,32 @@ export function FormBuilderWorkspace({ language, onOpenBatch }: {
   }
 
   async function deleteForm(form: FormRecord) {
-    const title = form.versions[0]?.payload.title ?? form.formCode;
+    let currentForm = form;
+    try {
+      // Re-fetch the form immediately before confirmation so a newly opened link
+      // is not missed by a stale form-list snapshot.
+      currentForm = await api<FormRecord>('/api/v1/forms/' + encodeURIComponent(form.id));
+      setForms((current) => current.map((item) => item.id === form.id
+        ? { ...item, hasOpenedPublicLink: currentForm.hasOpenedPublicLink }
+        : item));
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : copy.loadError);
+      return;
+    }
+
+    const title = currentForm.versions[0]?.payload.title ?? currentForm.formCode;
     const firstConfirmed = window.confirm(copy.deleteConfirm.replace('{title}', title));
     if (!firstConfirmed) return;
-    if (form.hasOpenedPublicLink) {
+    if (currentForm.hasOpenedPublicLink) {
       const secondConfirmed = window.confirm(copy.deleteOpenedConfirm.replace('{title}', title));
       if (!secondConfirmed) return;
     }
     const deleted = await perform(
-      () => api('/api/v1/forms/' + encodeURIComponent(form.id), { method: 'DELETE' }),
+      () => api('/api/v1/forms/' + encodeURIComponent(currentForm.id), { method: 'DELETE' }),
       copy.deleteSuccess,
       false,
     );
-    if (deleted && selected?.id === form.id) {
+    if (deleted && selected?.id === currentForm.id) {
       setSelected(null);
       setPayload(null);
       setDetailsCollapsed(false);

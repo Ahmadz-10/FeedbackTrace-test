@@ -352,7 +352,12 @@ export class FormBuilderService {
       },
     });
     if (!form) throw new NotFoundException('Form not found.');
-    return form;
+    return {
+      ...form,
+      hasOpenedPublicLink: form.versions.some((version) =>
+        version.distributions.some((distribution) => distribution.openedAt !== null),
+      ),
+    };
   }
 
   async editForm(formId: string, versionId: string, rawPayload: unknown, actor: StaffActor) {
