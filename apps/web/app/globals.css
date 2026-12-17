@@ -521,3 +521,171 @@ body,button,input,select,textarea { font-family: Inter, ui-sans-serif, system-ui
 .form-review-history { display:grid;gap:6px;margin:10px 0;padding:11px 13px;border:1px solid #e1ebf6;border-radius:9px;background:#fbfdff; }
 .form-review-history b { color:#244b78;font-size:10px; }
 .form-review-history small { color:#8096af;font-size:9px; }
+
+
+/* Student 1 form fields — aligned with the FeedbackTrace dashboard surfaces */
+.form-workspace-field {
+  display:grid;
+  gap:7px;
+  width:100%;
+  min-width:0;
+  margin:0 0 15px;
+  color:#496887;
+  font-size:11px;
+  font-weight:750;
+  line-height:1.45;
+}
+.form-workspace-field input,
+.form-workspace-field select,
+.form-workspace-field textarea {
+  display:block;
+  width:100%;
+  min-width:0;
+  min-height:43px;
+  padding:10px 13px;
+  border:1px solid #d5e4f3;
+  border-radius:10px;
+  background:linear-gradient(180deg,#fff 0%,#fbfdff 100%);
+  color:#29496e;
+  font:500 12px/1.55 Inter,ui-sans-serif,system-ui,sans-serif;
+  box-shadow:inset 0 1px 2px rgba(25,75,125,.035);
+  outline:none;
+  transition:border-color .16s ease,box-shadow .16s ease,background .16s ease;
+}
+.form-workspace-field textarea {
+  min-height:96px;
+  resize:vertical;
+  line-height:1.65;
+}
+.form-workspace-field select {
+  appearance:none;
+  padding-right:38px;
+  background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='14' height='14' viewBox='0 0 24 24' fill='none' stroke='%23718baa' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E");
+  background-repeat:no-repeat;
+  background-position:right 13px center;
+}
+.form-workspace-field input:hover,
+.form-workspace-field select:hover,
+.form-workspace-field textarea:hover { border-color:#b9d3eb; }
+.form-workspace-field input:focus,
+.form-workspace-field select:focus,
+.form-workspace-field textarea:focus {
+  border-color:#5aa9e9;
+  background:#fff;
+  box-shadow:0 0 0 3px rgba(20,137,232,.12),0 2px 6px rgba(18,92,158,.045);
+}
+.form-workspace-field input::placeholder,
+.form-workspace-field textarea::placeholder { color:#9aacc0; }
+.form-workspace-field input:disabled,
+.form-workspace-field select:disabled,
+.form-workspace-field textarea:disabled { opacity:.65;cursor:not-allowed;background:#f4f8fc; }
+.form-field-grid .form-workspace-field { margin-bottom:0; }
+
+/* Reusable FeedbackTrace confirmation and prompt dialog */
+.app-dialog-backdrop {
+  position:fixed;
+  inset:0;
+  z-index:1200;
+  display:grid;
+  place-items:center;
+  padding:22px;
+  overflow-y:auto;
+  background:rgba(5,27,59,.48);
+  backdrop-filter:blur(6px);
+  animation:app-dialog-fade .16s ease-out;
+}
+.app-dialog {
+  width:min(100%,510px);
+  max-height:min(90vh,760px);
+  overflow:auto;
+  padding:24px;
+  border:1px solid #d8e7f6;
+  border-radius:18px;
+  background:linear-gradient(180deg,#fff 0%,#fbfdff 100%);
+  box-shadow:0 28px 90px rgba(4,31,68,.27);
+  animation:app-dialog-rise .2s ease-out;
+}
+.app-dialog-heading {
+  display:grid;
+  grid-template-columns:42px minmax(0,1fr) 32px;
+  align-items:start;
+  gap:13px;
+}
+.app-dialog-symbol {
+  width:42px;
+  height:42px;
+  display:grid;
+  place-items:center;
+  border-radius:13px;
+  color:#087bdc;
+  background:#e8f4ff;
+  border:1px solid #d5eaff;
+}
+.app-dialog-danger .app-dialog-symbol { color:#bd4653;background:#fff0f1;border-color:#ffdadd; }
+.app-dialog-symbol svg { width:20px;height:20px; }
+.app-dialog-heading-copy { min-width:0;padding-top:1px; }
+.app-dialog-eyebrow { margin:0 0 5px;color:#1680d8;font-size:8px;font-weight:850;letter-spacing:1.25px; }
+.app-dialog-title { margin:0;color:#102f60;font-size:19px;font-weight:800;line-height:1.3;letter-spacing:-.45px; }
+.app-dialog-description { margin:13px 0 0;color:#607995;font-size:11px;line-height:1.75; }
+.app-dialog-close {
+  width:31px;
+  height:31px;
+  display:grid;
+  place-items:center;
+  padding:0 0 2px;
+  border:1px solid #e0eaf4;
+  border-radius:9px;
+  background:#f8fbff;
+  color:#7188a3;
+  font-size:21px;
+  line-height:1;
+}
+.app-dialog-close:hover:not(:disabled) { color:#173b67;border-color:#c8ddef;background:#eff7ff; }
+.app-dialog-content { margin-top:17px; }
+.app-dialog-warning {
+  margin-top:14px;
+  padding:12px 14px;
+  border:1px solid #f3d9dc;
+  border-radius:10px;
+  background:#fff7f7;
+  color:#98515a;
+  font-size:10px;
+  line-height:1.7;
+}
+.app-dialog-error { margin:12px 0 0; }
+.app-dialog-field { margin-bottom:0; }
+.app-dialog-footer {
+  display:flex;
+  justify-content:flex-end;
+  flex-wrap:wrap;
+  gap:9px;
+  margin-top:22px;
+  padding-top:16px;
+  border-top:1px solid #edf2f8;
+}
+.app-dialog-footer .app-dialog-cancel {
+  min-height:38px;
+  padding:9px 14px;
+  border:1px solid #d8e5f2;
+  border-radius:9px;
+  background:#fff;
+  color:#526e8c;
+  font-size:10px;
+  font-weight:750;
+}
+.app-dialog-footer .app-dialog-cancel:hover:not(:disabled) { border-color:#bad4ec;background:#f7fbff; }
+.app-dialog-footer .primary,
+.app-dialog-footer .danger { min-height:38px;padding:9px 15px;font-size:10px; }
+.app-dialog button:focus-visible { outline:3px solid rgba(20,137,232,.25);outline-offset:2px; }
+@keyframes app-dialog-fade { from { opacity:0; } to { opacity:1; } }
+@keyframes app-dialog-rise { from { opacity:0;transform:translateY(8px) scale(.99); } to { opacity:1;transform:translateY(0) scale(1); } }
+@media (max-width:520px) {
+  .app-dialog-backdrop { padding:13px; }
+  .app-dialog { padding:19px;border-radius:15px; }
+  .app-dialog-title { font-size:17px; }
+  .app-dialog-footer { flex-direction:column-reverse; }
+  .app-dialog-footer button { width:100%; }
+}
+@media (prefers-reduced-motion:reduce) {
+  .app-dialog-backdrop,.app-dialog { animation:none; }
+}
