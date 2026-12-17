@@ -12,7 +12,7 @@ export const surveyLanguageSchema = z.enum(['id', 'en']);
 
 /** True when a choice represents a free-text "Other" option. */
 export function isOtherOptionLabel(value: string): boolean {
-  return /\\b(other|lainnya)\\b/i.test(value.trim());
+  return /\b(other|lainnya)\b/i.test(value.trim());
 }
 
 /** Identify questions asking how an opted-in respondent should be contacted. */
