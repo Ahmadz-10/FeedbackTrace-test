@@ -556,12 +556,18 @@ export class FormBuilderService {
     const distribution = await this.findActiveDistribution(token);
     const payload = adaptiveFeedbackFormSchema.parse(distribution.version.payload);
     const answers = input.answers;
-    const additionalDetails = input.additionalDetails ?? {};
+    const detailSchema = z.record(z.string(), z.object({
+      otherText: z.string().max(1000).optional(),
+      contactValue: z.string().max(255).optional(),
+      consentToContact: z.boolean().optional(),
+    }).strict());
+    const parsedDetails = detailSchema.safeParse(input.additionalDetails ?? {});
+    const additionalDetails = parsedDetails.success ? parsedDetails.data : null;
     if (!answers || typeof answers !== 'object' || Array.isArray(answers)) {
       throw new BadRequestException('Answers must be an object keyed by question ID.');
     }
-    if (!additionalDetails || typeof additionalDetails !== 'object' || Array.isArray(additionalDetails)) {
-      throw new BadRequestException('Additional response details must be an object keyed by question ID.');
+    if (!additionalDetails) {
+      throw new BadRequestException('Additional response details are invalid.');
     }
 
     const questionById = new Map(payload.questions.map((question) => [question.questionId, question]));
