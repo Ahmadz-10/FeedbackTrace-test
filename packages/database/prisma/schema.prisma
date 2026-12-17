@@ -298,6 +298,7 @@ model AdaptiveFormDistribution {
   createdBy       Int?                   @map("created_by")
   createdAt       DateTime               @default(now()) @map("created_at")
   closedAt        DateTime?              @map("closed_at")
+  openedAt        DateTime?              @map("opened_at")
   responses       AdaptiveFormResponse[]
   @@index([versionId, status])
   @@index([feedbackBatchId])

@@ -1,4 +1,4 @@
-import { Body, Controller, Get, Param, Patch, Post, Req, UseGuards } from '@nestjs/common';
+import { Body, Controller, Delete, Get, Param, Patch, Post, Req, UseGuards } from '@nestjs/common';
 import type { Request } from 'express';
 import { JwtAuthGuard } from '../auth/jwt-auth.guard.js';
 import { StaffGuard } from '../auth/staff.guard.js';
@@ -26,6 +26,9 @@ export class FormBuilderController {
 
   @Get(':formId')
   get(@Param('formId') formId: string) { return this.forms.getForm(formId); }
+
+  @Delete(':formId')
+  remove(@Param('formId') formId: string) { return this.forms.deleteForm(formId); }
 
   @Patch(':formId/versions/:versionId')
   edit(

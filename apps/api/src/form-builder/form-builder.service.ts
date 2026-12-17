@@ -306,10 +306,21 @@ export class FormBuilderService {
   }
 
   async listForms() {
-    return this.prisma.adaptiveForm.findMany({
+    const forms = await this.prisma.adaptiveForm.findMany({
       orderBy: { updatedAt: 'desc' },
       include: { versions: { orderBy: { version: 'desc' }, take: 1 } },
     });
+    if (!forms.length) return forms;
+
+    const openedDistributions = await this.prisma.adaptiveFormDistribution.findMany({
+      where: {
+        openedAt: { not: null },
+        version: { is: { formId: { in: forms.map((form) => form.id) } } },
+      },
+      select: { version: { select: { formId: true } } },
+    });
+    const openedFormIds = new Set(openedDistributions.map((item) => item.version.formId));
+    return forms.map((form) => ({ ...form, hasOpenedPublicLink: openedFormIds.has(form.id) }));
   }
 
   async getForm(formId: string) {
@@ -452,6 +463,33 @@ export class FormBuilderService {
     });
   }
 
+  async deleteForm(formId: string) {
+    return this.prisma.$transaction(async (tx) => {
+      const existing = await tx.adaptiveForm.findUnique({
+        where: { id: formId },
+        select: { id: true },
+      });
+      if (!existing) throw new NotFoundException('Form not found.');
+
+      const versions = await tx.adaptiveFormVersion.findMany({
+        where: { formId },
+        select: { id: true },
+      });
+      const versionIds = versions.map((version) => version.id);
+
+      // Keep FeedbackBatch and FeedbackRecord data intact for Student 2.
+      // Only remove Student 1's response metadata, contact details, links and versions.
+      if (versionIds.length) {
+        await tx.adaptiveFormResponse.deleteMany({ where: { versionId: { in: versionIds } } });
+        await tx.adaptiveFormDistribution.deleteMany({ where: { versionId: { in: versionIds } } });
+        await tx.adaptiveFormVersion.deleteMany({ where: { formId } });
+      }
+
+      await tx.adaptiveForm.delete({ where: { id: formId } });
+      return { deleted: true, preservedStudent2Feedback: true };
+    });
+  }
+
   async createDistribution(formId: string, input: CreateDistributionInput, actor: StaffActor) {
     const form = await this.getForm(formId);
     if (form.status === 'archived') throw new ConflictException('Archived forms cannot be distributed.');
@@ -534,6 +572,10 @@ export class FormBuilderService {
 
   async getPublicForm(token: string) {
     const distribution = await this.findActiveDistribution(token);
+    await this.prisma.adaptiveFormDistribution.updateMany({
+      where: { id: distribution.id, openedAt: null },
+      data: { openedAt: new Date() },
+    });
     const payload = adaptiveFeedbackFormSchema.parse(distribution.version.payload);
     return {
       title: payload.title,

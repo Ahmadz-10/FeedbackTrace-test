@@ -50,6 +50,7 @@ type FormRecord = {
   status: string;
   currentVersion: number;
   versions: FormVersion[];
+  hasOpenedPublicLink?: boolean;
 };
 
 const INDICATORS = [
@@ -149,6 +150,12 @@ export function FormBuilderWorkspace({ language, onOpenBatch }: {
     expiry: 'Berlaku sampai',
     status: 'Status',
     archive: 'Arsipkan',
+    minimize: 'Perkecil tampilan',
+    expand: 'Perbesar tampilan',
+    deleteForm: 'Hapus form',
+    deleteConfirm: 'Hapus form "{title}" secara permanen? Versi form, tautan, dan detail respons/kontak yang tersimpan pada form akan dihapus. Rekaman umpan balik yang sudah masuk ke Student 2 tetap dipertahankan.',
+    deleteOpenedConfirm: 'PERINGATAN KEDUA: Tautan publik form ini pernah dibuka. Menghapus form akan menonaktifkan tautan tersebut dan menghapus detail respons/kontak form. Rekaman umpan balik yang telah disalin ke Student 2 tetap tersedia. Lanjutkan penghapusan permanen?',
+    deleteSuccess: 'Form berhasil dihapus.',
     textType: 'Tipe pertanyaan',
     required: 'Wajib dijawab',
     options: 'Opsi jawaban (pisahkan dengan koma)',
@@ -209,6 +216,12 @@ export function FormBuilderWorkspace({ language, onOpenBatch }: {
     expiry: 'Expires',
     status: 'Status',
     archive: 'Archive',
+    minimize: 'Minimize view',
+    expand: 'Expand view',
+    deleteForm: 'Delete form',
+    deleteConfirm: 'Permanently delete form "{title}"? Its versions, links, and form response/contact details will be removed. Feedback records already sent to Student 2 will be preserved.',
+    deleteOpenedConfirm: 'SECOND WARNING: This form public link has been opened before. Deleting the form will deactivate that link and remove its form response/contact details. Feedback records already copied to Student 2 will remain available. Continue with permanent deletion?',
+    deleteSuccess: 'Form deleted successfully.',
     textType: 'Question type',
     required: 'Required',
     options: 'Answer options (comma separated)',
@@ -240,6 +253,7 @@ export function FormBuilderWorkspace({ language, onOpenBatch }: {
   const [message, setMessage] = useState('');
   const [rejectDialogOpen, setRejectDialogOpen] = useState(false);
   const [rejectNote, setRejectNote] = useState('');
+  const [detailsCollapsed, setDetailsCollapsed] = useState(false);
 
   const latestVersion = selected?.versions[0] ?? null;
   const savedDistributions = selected?.versions.flatMap((version) => version.distributions ?? [])
@@ -278,6 +292,7 @@ export function FormBuilderWorkspace({ language, onOpenBatch }: {
       const form = await api<FormRecord>('/api/v1/forms/' + encodeURIComponent(formId));
       setSelected(form);
       setPayload(form.versions[0]?.payload ?? null);
+      setDetailsCollapsed(false);
       setDistributionGroup(form.versions[0]?.payload.targetGroups[0] ?? '');
     } catch (reason) {
       setError(reason instanceof Error ? reason.message : copy.loadError);
@@ -423,6 +438,26 @@ export function FormBuilderWorkspace({ language, onOpenBatch }: {
     }, id ? 'Tautan distribusi ditutup.' : 'Distribution link closed.');
   }
 
+  async function deleteForm(form: FormRecord) {
+    const title = form.versions[0]?.payload.title ?? form.formCode;
+    const firstConfirmed = window.confirm(copy.deleteConfirm.replace('{title}', title));
+    if (!firstConfirmed) return;
+    if (form.hasOpenedPublicLink) {
+      const secondConfirmed = window.confirm(copy.deleteOpenedConfirm.replace('{title}', title));
+      if (!secondConfirmed) return;
+    }
+    const deleted = await perform(
+      () => api('/api/v1/forms/' + encodeURIComponent(form.id), { method: 'DELETE' }),
+      copy.deleteSuccess,
+      false,
+    );
+    if (deleted && selected?.id === form.id) {
+      setSelected(null);
+      setPayload(null);
+      setDetailsCollapsed(false);
+    }
+  }
+
   async function submitBatchToStudent2(batchId: number, distributionId?: string) {
     if (isArchived) return;
     const completed = await perform(async () => {
@@ -509,11 +544,14 @@ export function FormBuilderWorkspace({ language, onOpenBatch }: {
         <header><h2>{copy.forms}</h2></header>
         <div className="panel-content">
           {forms.length === 0 ? <p className="muted">{copy.noForms}</p> : <div className="form-record-list">
-            {forms.map((form) => <button className={'form-record-card' + (selected?.id === form.id ? ' selected' : '')} key={form.id} onClick={() => void selectForm(form.id)}>
-              <span className="form-record-top"><b>{form.stage === 'initial' ? 'FORM 1' : form.versions[0]?.payload.formId}</b><span className={'status ' + form.status}>{labelStatus(form.status, language)}</span></span>
-              <strong>{form.versions[0]?.payload.title ?? form.formCode}</strong>
-              <small>{form.serviceDomain} · {copy.version} {form.currentVersion}</small>
-            </button>)}
+            {forms.map((form) => <div className="form-record-item" key={form.id}>
+              <button className={'form-record-card' + (selected?.id === form.id ? ' selected' : '')} type="button" onClick={() => void selectForm(form.id)}>
+                <span className="form-record-top"><b>{form.stage === 'initial' ? 'FORM 1' : form.versions[0]?.payload.formId}</b><span className={'status ' + form.status}>{labelStatus(form.status, language)}</span></span>
+                <strong>{form.versions[0]?.payload.title ?? form.formCode}</strong>
+                <small>{form.serviceDomain} · {copy.version} {form.currentVersion}</small>
+              </button>
+              <button type="button" className="form-record-delete" disabled={loading} onClick={() => void deleteForm(form)}>{copy.deleteForm}</button>
+            </div>)}
           </div>}
         </div>
       </section>
@@ -523,9 +561,12 @@ export function FormBuilderWorkspace({ language, onOpenBatch }: {
       <section className="panel">
         <header className="form-editor-header">
           <div><h2>{payload.formId} · {payload.stage === 'initial' ? copy.initial : copy.followup}</h2><p className="muted">{copy.version} {latestVersion.version} · <span className={'status ' + latestVersion.status}>{labelStatus(latestVersion.status, language)}</span> · {latestVersion.modelId ?? 'manual'}</p></div>
-          <span className="status">{copy.status}: {labelStatus(selected.status, language)}</span>
+          <div className="form-editor-header-actions">
+            <span className="status">{copy.status}: {labelStatus(selected.status, language)}</span>
+            <button type="button" className="form-button-secondary" disabled={loading} onClick={() => setDetailsCollapsed((current) => !current)}>{detailsCollapsed ? copy.expand : copy.minimize}</button>
+          </div>
         </header>
-        <div className="panel-content">
+        {!detailsCollapsed && <div className="panel-content">
           <label className="form-workspace-field">{copy.editTitle}
             <input disabled={isArchived} value={payload.title} onChange={(event) => setPayload({ ...payload, title: event.target.value })} maxLength={255} />
           </label>
@@ -596,10 +637,10 @@ export function FormBuilderWorkspace({ language, onOpenBatch }: {
             <button className="primary" disabled={loading || isArchived || latestVersion.status !== 'approved'} onClick={() => void publish()}>{copy.publish}</button>
             <button className="danger" disabled={loading || isArchived} onClick={() => void perform(() => api('/api/v1/forms/' + selected.id + '/archive', { method: 'POST' }), id ? 'Formulir diarsipkan.' : 'Form archived.')}>{copy.archive}</button>
           </div>
-        </div>
+        </div>}
       </section>
 
-      <section className="panel">
+      {!detailsCollapsed && <section className="panel">
         <header><h2>{copy.links}</h2></header>
         <div className="panel-content">
           <p className="muted">{copy.publicNotice}</p>
@@ -641,7 +682,7 @@ export function FormBuilderWorkspace({ language, onOpenBatch }: {
             </div>
           </div>)}
         </div>
-      </section>
+      </section>}
     </>}
     {!selected && <section className="panel"><div className="panel-content"><p className="muted">{copy.select}</p></div></section>}
     <AppDialog
