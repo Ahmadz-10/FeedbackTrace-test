@@ -21,7 +21,7 @@
     "db:deploy": "npm run db:check && npm run db:deploy --workspace @feedbacktrace/database",
     "db:status": "npm run db:check && npm run db:status --workspace @feedbacktrace/database",
     "db:studio": "npm run db:check && npm run db:studio --workspace @feedbacktrace/database",
-    "db:seed:staff": "npm run db:check && npm run seed:staff --workspace @feedbacktrace/api",
+    "db:seed:staff": "npm run db:check && npm run build:database && npm run seed:staff --workspace @feedbacktrace/api",
     "db:init": "npm run db:generate && npm run db:deploy && npm run db:seed:staff",
     "build:contracts": "npm run build --workspace @feedbacktrace/contracts",
     "build:database": "npm run build --workspace @feedbacktrace/database",
