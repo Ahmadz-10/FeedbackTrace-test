@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { validateAdaptiveFormQuality } from './form-quality.js';
 
 const initialForm = {
+  language: 'id' as const,
   formId: 'FORM-1',
   stage: 'initial' as const,
   title: 'Initial survey',
