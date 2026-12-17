@@ -454,8 +454,8 @@ export class FormBuilderService {
 
   async createDistribution(formId: string, input: CreateDistributionInput, actor: StaffActor) {
     const form = await this.getForm(formId);
-    if (form.status !== 'published') throw new ConflictException('Only a published form can be distributed.');
     if (form.status === 'archived') throw new ConflictException('Archived forms cannot be distributed.');
+    if (form.status !== 'published') throw new ConflictException('Only a published form can be distributed.');
     const version = form.versions[0];
     if (!version || version.status !== 'published') throw new ConflictException('Publish the latest approved version before creating a distribution link.');
     const payload = adaptiveFeedbackFormSchema.parse(version.payload);
