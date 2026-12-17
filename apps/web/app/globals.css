@@ -1010,3 +1010,41 @@ button.form-record-card.selected {
   .form-question-actions .form-question-delete { margin-left:0; }
   .form-question-actions .form-question-delete { flex-basis:auto; }
 }
+
+
+/* Form version actions: separate each workflow action and allow clean wrapping. */
+.form-review-actions {
+  display:flex;
+  align-items:center;
+  flex-wrap:wrap;
+  column-gap:13px;
+  row-gap:11px;
+  margin-top:20px;
+  padding-top:16px;
+  border-top:1px solid #edf3fa;
+}
+.form-review-actions > button {
+  flex:0 0 auto;
+  min-height:40px;
+  margin:0;
+  padding:10px 16px;
+  border-radius:9px;
+  font-size:10px;
+  line-height:1.35;
+  white-space:nowrap;
+}
+.form-review-actions > button:focus-visible {
+  outline:3px solid rgba(20,137,232,.22);
+  outline-offset:3px;
+}
+@media (max-width:640px) {
+  .form-review-actions {
+    column-gap:9px;
+    row-gap:10px;
+  }
+  .form-review-actions > button {
+    flex:1 1 calc(50% - 9px);
+    justify-content:center;
+    white-space:normal;
+  }
+}

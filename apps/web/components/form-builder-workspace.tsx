@@ -74,6 +74,19 @@ function labelStatus(status: string, language: Language) {
   return map[status]?.[language === 'id' ? 1 : 0] ?? status;
 }
 
+
+function nextQuestionId(questions: AdaptiveFormQuestion[]): string {
+  const highest = questions.reduce((max, question) => {
+    const match = /^q(\d+)$/i.exec(question.questionId);
+    return match ? Math.max(max, Number(match[1])) : max;
+  }, 0);
+  return 'Q' + (highest + 1);
+}
+
+function displayQuestionId(questionId: string): string {
+  return questionId.replace(/^q(?=[0-9_-])/i, 'Q');
+}
+
 export function FormBuilderWorkspace({ language }: { language: Language }) {
   const id = language === 'id';
   const copy = id ? {
@@ -499,7 +512,7 @@ export function FormBuilderWorkspace({ language }: { language: Language }) {
           </label>
           <div className="form-group-title">{copy.questions}</div>
           <div className="form-action-row form-question-add-row"><button type="button" className="secondary form-add-question-button" onClick={() => setPayload({ ...payload, questions: [...payload.questions, {
-            questionId: 'q-' + Date.now(),
+            questionId: nextQuestionId(payload.questions),
             prompt: id ? 'Pertanyaan baru' : 'New question',
             questionType: 'long_text',
             required: true,
@@ -513,7 +526,7 @@ export function FormBuilderWorkspace({ language }: { language: Language }) {
           </button></div>
           <div className="form-question-list">
             {payload.questions.map((question, index) => <article className="form-question-card" key={question.questionId}>
-              <div className="form-question-top"><b>{index + 1}. {question.questionId}</b><span className="status">{question.questionType}</span></div>
+              <div className="form-question-top"><b>{index + 1}. {displayQuestionId(question.questionId)}</b><span className="status">{question.questionType}</span></div>
               <label className="form-workspace-field">{copy.editQuestion}
                 <textarea value={question.prompt} onChange={(event) => updateQuestion(index, { prompt: event.target.value })} rows={2} />
               </label>
@@ -553,7 +566,7 @@ export function FormBuilderWorkspace({ language }: { language: Language }) {
             <b>{id ? 'Riwayat peninjauan' : 'Review history'}</b>
             {latestVersion.reviews.map((review, index) => <small key={index}>{review.action} · {new Date(review.createdAt).toLocaleString(id ? 'id-ID' : 'en-US')}{review.note ? ' · ' + review.note : ''}</small>)}
           </div>}
-          <div className="form-action-row">
+          <div className="form-action-row form-review-actions">
             <button className="primary" disabled={loading || latestVersion.status === 'published'} onClick={() => void saveVersion()}>{copy.save}</button>
             <button className="primary" disabled={loading || !['draft', 'edited'].includes(latestVersion.status)} onClick={() => void review('approve')}>{copy.approve}</button>
             <button className="danger" disabled={loading || !['draft', 'edited'].includes(latestVersion.status)} onClick={() => { setError(''); setRejectNote(''); setRejectDialogOpen(true); }}>{copy.reject}</button>
