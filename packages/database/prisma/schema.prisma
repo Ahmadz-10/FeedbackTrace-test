@@ -313,6 +313,9 @@ model AdaptiveFormResponse {
   respondentGroup String?                 @map("respondent_group") @db.VarChar(50)
   feedbackRecordId Int?                   @unique @map("feedback_record_id")
   answers         Json
+  followUpContactMethod String?           @map("follow_up_contact_method") @db.VarChar(30)
+  followUpContact String?                 @map("follow_up_contact") @db.VarChar(255)
+  followUpContactConsent Boolean          @default(false) @map("follow_up_contact_consent")
   answerRows      AdaptiveFormAnswer[]
   submittedAt     DateTime                @default(now()) @map("submitted_at")
   @@index([versionId, submittedAt])
