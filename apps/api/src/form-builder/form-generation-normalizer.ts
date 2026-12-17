@@ -103,8 +103,8 @@ function normalizeQuestionType(value: unknown, options: string[], raw: JsonObjec
   if (['rating', 'scale', 'likert', 'likert_scale', 'rating_scale', 'star_rating', 'numeric_rating'].includes(type)) return 'rating';
   if (['multiple_choice', 'multiple', 'multi_select', 'select_multiple', 'checkbox', 'checkboxes', 'multi_choice'].includes(type)) return 'multiple_choice';
   if (['single_choice', 'single', 'radio', 'dropdown', 'select', 'select_one', 'one_choice'].includes(type)) return 'single_choice';
-  if (['short_text', 'short_answer', 'text', 'text_input', 'input'].includes(type)) return 'short_text';
-  if (['long_text', 'long_answer', 'open_text', 'open_ended', 'essay', 'paragraph', 'textarea', 'free_text'].includes(type)) return 'long_text';
+  if (['short_text', 'short_answer', 'text', 'text_input', 'input', 'short_response'].includes(type)) return 'short_text';
+  if (['long_text', 'long_answer', 'open_text', 'open_ended', 'essay', 'paragraph', 'textarea', 'free_text', 'written_response'].includes(type)) return 'long_text';
 
   if (type.includes('likert') || type.includes('rating') || type.includes('scale')) return 'rating';
   if (type.includes('multi') || type.includes('checkbox')) return 'multiple_choice';
@@ -125,10 +125,22 @@ function normalizeRequired(value: unknown): boolean {
 function inferIndicators(prompt: string, allowed: string[], index: number): string[] {
   if (!allowed.length) return [];
   const normalizedPrompt = prompt.toLowerCase().replace(/[^a-z0-9]+/g, ' ');
-  const matched = allowed.filter((indicator) =>
-    indicator.split(/[_-]+/).filter((token) => token.length >= 4)
-      .some((token) => normalizedPrompt.includes(token)),
-  );
+  const aliases: Record<string, string[]> = {
+    procedure_clarity: ['procedure', 'process', 'step', 'alur', 'prosedur', 'langkah', 'clarity', 'kejelasan'],
+    information_consistency: ['information', 'informasi', 'consistent', 'consistency', 'konsistensi', 'announcement', 'pengumuman'],
+    service_speed: ['wait', 'waiting', 'queue', 'queuing', 'slow', 'fast', 'speed', 'time', 'lama', 'antre', 'antrian', 'tunggu', 'cepat'],
+    staff_responsiveness: ['staff', 'officer', 'response', 'responsive', 'petugas', 'tanggap', 'menanggapi', 'respon'],
+    staff_professionalism: ['professional', 'polite', 'courteous', 'attitude', 'sopan', 'ramah', 'sikap', 'profesional'],
+    service_accessibility: ['access', 'accessible', 'accessibility', 'akses', 'aksesibilitas', 'location', 'lokasi'],
+    digital_service_usability: ['digital', 'online', 'website', 'portal', 'application', 'app', 'usability', 'daring', 'aplikasi', 'situs'],
+    requirement_clarity: ['requirement', 'requirements', 'document', 'documentary', 'persyaratan', 'syarat', 'dokumen'],
+    service_availability: ['available', 'availability', 'schedule', 'operating', 'hours', 'ketersediaan', 'jadwal', 'jam layanan'],
+  };
+  const matched = allowed.filter((indicator) => {
+    const tokens = [...indicator.split(/[_-]+/), ...(aliases[indicator] ?? [])]
+      .filter((token) => token.length >= 4);
+    return tokens.some((token) => normalizedPrompt.includes(token));
+  });
   // Keep every generated question mapped to an approved indicator. The editor
   // allows staff to refine this deterministic fallback before approving Form 1.
   return matched.length ? matched : [allowed[index % allowed.length]];
@@ -168,7 +180,7 @@ export function normalizeAdaptiveFormOutput(
     const optionsList = optionArray(rawOptions);
     const questionType = normalizeQuestionType(firstDefined(question, [
       'questionType', 'question_type', 'type', 'responseType',
-      'response_type', 'answerType', 'answer_type', 'inputType',
+      'response_type', 'answerType', 'answer_type', 'inputType', 'input_type', 'responseFormat', 'response_format', 'kind',
     ]), optionsList, question);
     const rawId = stringValue(firstDefined(question, [
       'questionId', 'question_id', 'id', 'code', 'questionCode', 'question_code', 'key',
