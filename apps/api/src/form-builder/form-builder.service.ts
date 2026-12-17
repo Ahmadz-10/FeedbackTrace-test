@@ -162,7 +162,7 @@ export class FormBuilderService {
       throw new BadRequestException('The AI did not return the requested number of follow-up forms. Please retry with a smaller count.');
     }
 
-    const created = [];
+    const created: Array<Awaited<ReturnType<FormBuilderService['createFormRecord']>>> = [];
     for (let index = 0; index < generated.length; index += 1) {
       const form = adaptiveFeedbackFormSchema.parse(generated[index]);
       const id = FOLLOW_UP_CODES[existingCount + index];
@@ -471,7 +471,7 @@ export class FormBuilderService {
           feedbackId,
           feedbackIdGenerated: true,
           questionId: payload.questions.find((question) => question.questionType === 'long_text' || question.questionType === 'short_text')?.questionId ?? null,
-          questionText: payload.questions.filter((question) => question.questionType === 'long_text' || question.questionType === 'short_text').map((question) => question.prompt).join(' | '),
+          questionText: payload.questions.filter((question) => question.questionType === 'long_text' || question.questionType === 'short_text').map((question) => question.prompt).join(' | ').slice(0, 2000),
           respondentId: null,
           respondentGroups: distribution.targetGroup ? [distribution.targetGroup] as Prisma.InputJsonValue : Prisma.DbNull,
           commentText,

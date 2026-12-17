@@ -9,6 +9,7 @@ const initialForm = {
   targetGroups: [],
   relatedFindingIds: [],
   questions: [
+    { questionId: 'service_use_check', prompt: 'Apakah Anda pernah menggunakan layanan ini?', questionType: 'single_choice' as const, required: true, options: ['Ya', 'Tidak'], relatedFindingIds: [], indicatorIds: ['service_speed'] },
     { questionId: 'rating', prompt: 'How would you rate the service?', questionType: 'rating' as const, required: true, options: [], relatedFindingIds: [], indicatorIds: ['service_speed'] },
     { questionId: 'comment', prompt: 'Please describe your experience.', questionType: 'long_text' as const, required: true, options: [], relatedFindingIds: [], indicatorIds: ['service_speed'] },
   ],

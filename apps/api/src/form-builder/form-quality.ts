@@ -15,6 +15,19 @@ export function validateAdaptiveFormQuality(
     issues.push('At least one required open-text question is needed so written feedback can be analysed.');
   }
 
+  if (form.stage === 'initial') {
+    const serviceUseCheck = form.questions.find((question) => question.questionId === 'service_use_check');
+    if (
+      !serviceUseCheck
+      || serviceUseCheck.questionType !== 'single_choice'
+      || !serviceUseCheck.required
+      || !serviceUseCheck.options.includes('Ya')
+      || !serviceUseCheck.options.includes('Tidak')
+    ) {
+      issues.push('Form 1 must retain the required service-use screening question with Ya/Tidak choices.');
+    }
+  }
+
   for (const question of form.questions) {
     const normalizedPrompt = question.prompt.trim().toLocaleLowerCase();
     if (questionIds.has(question.questionId)) issues.push('Duplicate question ID: ' + question.questionId);
