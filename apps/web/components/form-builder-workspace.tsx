@@ -725,5 +725,21 @@ export function FormBuilderWorkspace({ language, onOpenBatch }: {
         <textarea value={rejectNote} onChange={(event) => setRejectNote(event.target.value)} rows={3} maxLength={1000} />
       </label>
     </AppDialog>
+    <AppDialog
+      open={deleteDialogStep !== 'closed'}
+      eyebrow={id ? 'PENGELOLAAN FORMULIR' : 'FORM MANAGEMENT'}
+      title={deleteDialogStep === 'second' ? copy.deleteOpenedDialogTitle : copy.deleteDialogTitle}
+      description={deleteDialogStep === 'second'
+        ? copy.deleteOpenedDialogDescription
+        : copy.deleteDialogDescription + (hasOpenedDistributionLink
+          ? (id ? ' Karena tautan pernah dibuka, Anda akan diminta melakukan konfirmasi kedua.' : ' Because the link was opened, a second confirmation will be required.')
+          : '')}
+      tone="danger"
+      confirmLabel={deleteDialogStep === 'second' ? copy.confirmDeleteAgain : copy.confirmDelete}
+      cancelLabel={copy.cancel}
+      busy={loading}
+      onClose={() => { if (!loading) setDeleteDialogStep('closed'); }}
+      onConfirm={confirmDeleteSelectedForm}
+    />
   </>;
 }
