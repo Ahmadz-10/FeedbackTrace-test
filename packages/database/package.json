@@ -12,6 +12,7 @@
     "db:generate": "prisma generate --config prisma.config.ts",
     "db:migrate": "prisma migrate dev --config prisma.config.ts",
     "db:deploy": "prisma migrate deploy --config prisma.config.ts",
+    "db:status": "prisma migrate status --config prisma.config.ts",
     "db:studio": "prisma studio --config prisma.config.ts",
     "build": "tsc -p tsconfig.json"
   },

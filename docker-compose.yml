@@ -1,35 +1,35 @@
 services:
   postgres:
     image: postgres:17-alpine
-    container_name: feedbacktrace-postgres
+    container_name: feedbacktrace-fresh-postgres
     restart: unless-stopped
     environment:
-      POSTGRES_DB: feedbacktrace
-      POSTGRES_USER: feedbacktrace
-      POSTGRES_PASSWORD: feedbacktrace
+      POSTGRES_DB: ${POSTGRES_DB:-feedbacktrace_fresh}
+      POSTGRES_USER: ${POSTGRES_USER:-feedbacktrace}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-local_dev_only_feedbacktrace}
     ports:
-      - "5432:5432"
+      - "${POSTGRES_HOST_PORT:-5433}:5432"
     volumes:
-      - feedbacktrace-postgres:/var/lib/postgresql/data
+      - feedbacktrace-fresh-postgres:/var/lib/postgresql/data
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U feedbacktrace -d feedbacktrace"]
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-feedbacktrace} -d ${POSTGRES_DB:-feedbacktrace_fresh}"]
       interval: 5s
       timeout: 3s
       retries: 15
   redis:
     image: redis:7-alpine
-    container_name: feedbacktrace-redis
+    container_name: feedbacktrace-fresh-redis
     restart: unless-stopped
     command: ["redis-server", "--appendonly", "yes"]
     ports:
-      - "6379:6379"
+      - "6380:6379"
     volumes:
-      - feedbacktrace-redis:/data
+      - feedbacktrace-fresh-redis:/data
     healthcheck:
       test: ["CMD", "redis-cli", "ping"]
       interval: 5s
       timeout: 3s
       retries: 15
 volumes:
-  feedbacktrace-postgres:
-  feedbacktrace-redis:
+  feedbacktrace-fresh-postgres:
+  feedbacktrace-fresh-redis:
