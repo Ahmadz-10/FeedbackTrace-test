@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { adaptiveFeedbackFormSchema } from '@feedbacktrace/contracts';
 import { normalizeAdaptiveFormOutput } from './form-generation-normalizer.js';
 
 const common = {
@@ -65,7 +66,7 @@ describe('normalizeAdaptiveFormOutput', () => {
       title: 'Layanan Akademik',
       questions: [
         { prompt: 'How was the waiting time?', type: 'text' },
-        { prompt: 'Describe the staff response.', type: 'paragraph' },
+        { prompt: 'How clear was the procedure?', type: 'paragraph' },
       ],
     }, common);
 
@@ -76,6 +77,7 @@ describe('normalizeAdaptiveFormOutput', () => {
       indicatorIds: ['service_speed'],
     });
     expect(questions[1].indicatorIds).toEqual(['procedure_clarity']);
+    expect(() => adaptiveFeedbackFormSchema.parse(result)).not.toThrow();
   });
 
   it('uses only approved finding IDs for generated follow-up questions', () => {
