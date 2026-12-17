@@ -1,7 +1,9 @@
 # Student 1 — Adaptive Feedback Form Generation
 
 **Implementation target:** `main` in `Ahmadz-10/FeedbackTrace-test`  
-**Implementation baseline:** 17 December 2026
+**Implementation baseline:** 17 December 2026  
+**Current branch:** `main`  
+**CI verification:** Passed on commit `19f02b49610157b8b69c1be069f7b111c3def182` — [workflow run](https://github.com/Ahmadz-10/FeedbackTrace-test/actions/runs/50029268937)
 
 ## Current implementation status
 
@@ -19,7 +21,7 @@ The first end-to-end implementation is now present in the repository. Student 1 
 **Acceptance still pending:** supervisor/domain-expert review of the selected indicators, question clarity, neutrality, bias and relevance.
 
 ### Segment 2 — Initial AI Form Generation
-**Status: Implemented; automated CI verification pending**
+**Status: Implemented; CI passed**
 
 - NestJS `FormBuilderModule` is registered in `AppModule`.
 - Staff-only Form 1 generation reuses the shared `GroqService`.
@@ -29,7 +31,7 @@ The first end-to-end implementation is now present in the repository. Student 1 
 - The Form 1 quality gate checks required open text, duplicate question IDs/wording, choice options and indicator links.
 
 ### Segment 3 — Form Validation and Management
-**Status: Implemented; automated CI verification pending**
+**Status: Implemented; CI passed**
 
 - Prisma models and a PostgreSQL migration cover forms, immutable versions, reviews, distributions, responses and answers.
 - Staff can edit into a new version, approve, reject, publish, close distributions and archive forms.
@@ -38,7 +40,7 @@ The first end-to-end implementation is now present in the repository. Student 1 
 - Review events are stored for draft generation, edits, approval, rejection, publication and archiving.
 
 ### Segment 4 — Adaptive Follow-up Form Generation
-**Status: Implemented; automated CI verification pending**
+**Status: Implemented; CI passed**
 
 - Student 1 reads the existing Student 2 approved-findings endpoint and validates the approved finding contract.
 - The API rechecks the database and accepts only findings whose review status is `approved`.
@@ -66,7 +68,8 @@ The first end-to-end implementation is now present in the repository. Student 1 
 - The workspace can close a distribution and enqueue its response batch using the existing Student 2 analysis endpoint.
 - Unit tests cover initial/follow-up form quality gates.
 
-**Still pending:** successful CI run, deployed database migration, browser-based end-to-end testing with real Groq configuration, domain-expert review, usability evaluation and documented error analysis.
+**CI completed:** Node 26 Linux workspace build, PostgreSQL migration deployment, Next.js dashboard smoke test, Student 2 dataset validation, API unit tests, Student 2 evaluation smoke test, and Windows Prisma client generation all passed in the linked workflow run.  
+**Still pending:** browser-based end-to-end testing with a live Groq key, deployment to the target environment, domain-expert review, usability evaluation and documented error analysis.
 
 ## API surface introduced
 
@@ -92,4 +95,5 @@ Public routes (scoped bearer token):
 - Run all API tests, web type-check/build, and browser E2E checks.
 - Review UMB-related indicators and wording with an authorized domain expert; do not label the form an official UMB questionnaire.
 - Test expiry, closed/invalid links, repeated submissions, invalid answers, unauthorized staff actions, and the complete Student 1 → Student 2 loop.
-- Decide whether QR generation is needed for the deployment/demo. No third-party QR service should receive a live bearer token.
+- Add a local QR-code renderer for distribution links before the demo if QR access remains a required acceptance item. Do not send a live bearer token to a third-party QR service.
+- Student 2's current `FeedbackRecord` contract contains one `relatedFindingCode` per record. For accurate traceability, use one primary finding per follow-up form until a multi-finding contract is coordinated with Student 2.
