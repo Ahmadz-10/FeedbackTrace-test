@@ -452,6 +452,24 @@ export class FormBuilderService {
     });
   }
 
+  async deleteForm(formId: string) {
+    const form = await this.getForm(formId);
+    const versionIds = form.versions.map((version) => version.id);
+
+    await this.prisma.$transaction(async (tx) => {
+      // Remove respondent data linked to this form first; Student 2 batches and analyses remain untouched.
+      if (versionIds.length) {
+        await tx.adaptiveFormResponse.deleteMany({ where: { versionId: { in: versionIds } } });
+        await tx.adaptiveFormDistribution.deleteMany({ where: { versionId: { in: versionIds } } });
+        await tx.adaptiveFormReview.deleteMany({ where: { versionId: { in: versionIds } } });
+      }
+      await tx.adaptiveFormVersion.deleteMany({ where: { formId } });
+      await tx.adaptiveForm.delete({ where: { id: formId } });
+    });
+
+    return { deleted: true, formId };
+  }
+
   async createDistribution(formId: string, input: CreateDistributionInput, actor: StaffActor) {
     const form = await this.getForm(formId);
     if (form.status === 'archived') throw new ConflictException('Archived forms cannot be distributed.');
@@ -534,6 +552,10 @@ export class FormBuilderService {
 
   async getPublicForm(token: string) {
     const distribution = await this.findActiveDistribution(token);
+    await this.prisma.adaptiveFormDistribution.updateMany({
+      where: { id: distribution.id, firstOpenedAt: null },
+      data: { firstOpenedAt: new Date() },
+    });
     const payload = adaptiveFeedbackFormSchema.parse(distribution.version.payload);
     return {
       title: payload.title,
