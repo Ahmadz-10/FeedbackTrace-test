@@ -25,11 +25,30 @@ type CreateDistributionInput = { targetGroup?: RespondentGroupCode | null; expir
 type PublicAnswerInput = { answers: Record<string, unknown> };
 
 function firstGeneratedForms(parsed: Record<string, any>): unknown[] {
-  if (Array.isArray(parsed.forms)) return parsed.forms;
-  if (Array.isArray(parsed.generatedForms)) return parsed.generatedForms;
-  if (Array.isArray(parsed.generated_forms)) return parsed.generated_forms;
-  if (parsed.form !== undefined) return [parsed.form];
-  if (parsed.survey !== undefined) return [parsed.survey];
+  const queue: Array<{ value: unknown; depth: number }> = [{ value: parsed, depth: 0 }];
+  const visited = new Set<object>();
+  const wrappers = ['data', 'result', 'output', 'response', 'payload'];
+
+  while (queue.length) {
+    const current = queue.shift()!;
+    if (!current.value || typeof current.value !== 'object' || Array.isArray(current.value) || current.depth > 4) continue;
+    const candidate = current.value as Record<string, any>;
+    if (visited.has(candidate)) continue;
+    visited.add(candidate);
+
+    if (Array.isArray(candidate.forms)) return candidate.forms;
+    if (Array.isArray(candidate.generatedForms)) return candidate.generatedForms;
+    if (Array.isArray(candidate.generated_forms)) return candidate.generated_forms;
+    if (Array.isArray(candidate.surveys)) return candidate.surveys;
+    if (Array.isArray(candidate.questions) || Array.isArray(candidate.items)) return [candidate];
+
+    for (const key of ['form', 'survey', 'questionnaire', ...wrappers]) {
+      if (candidate[key] !== undefined && candidate[key] !== null) {
+        queue.push({ value: candidate[key], depth: current.depth + 1 });
+      }
+    }
+  }
+
   return [parsed];
 }
 
