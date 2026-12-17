@@ -23,6 +23,7 @@ type Distribution = {
   expiresAt: string | null;
   feedbackBatchId: number;
   responseCount: number;
+  firstOpenedAt: string | null;
   responses?: Array<{
     id: string;
     followUpContactMethod: string | null;
@@ -149,6 +150,16 @@ export function FormBuilderWorkspace({ language, onOpenBatch }: {
     expiry: 'Berlaku sampai',
     status: 'Status',
     archive: 'Arsipkan',
+    delete: 'Hapus formulir',
+    collapse: 'Perkecil detail',
+    expand: 'Perbesar detail',
+    deleteDialogTitle: 'Hapus formulir ini secara permanen?',
+    deleteDialogDescription: 'Tautan publik, respons dan jawaban responden, data kontak, serta riwayat versi dan peninjauan pada formulir ini akan dihapus. Batch dan hasil analisis yang sudah terbentuk di Student 2 tetap dipertahankan.',
+    deleteOpenedDialogTitle: 'Konfirmasi kedua: tautan pernah dibuka',
+    deleteOpenedDialogDescription: 'Sistem mencatat bahwa tautan publik formulir ini pernah diakses. Penghapusan akan mencabut tautan dan menghapus respons formulir secara permanen. Pastikan Anda memang ingin melanjutkan.',
+    confirmDelete: 'Hapus permanen',
+    confirmDeleteAgain: 'Ya, lanjutkan penghapusan',
+    deleted: 'Formulir dan data responden terkait berhasil dihapus. Batch Student 2 tetap tersimpan.',
     textType: 'Tipe pertanyaan',
     required: 'Wajib dijawab',
     options: 'Opsi jawaban (pisahkan dengan koma)',
@@ -209,6 +220,16 @@ export function FormBuilderWorkspace({ language, onOpenBatch }: {
     expiry: 'Expires',
     status: 'Status',
     archive: 'Archive',
+    delete: 'Delete form',
+    collapse: 'Collapse details',
+    expand: 'Expand details',
+    deleteDialogTitle: 'Permanently delete this form?',
+    deleteDialogDescription: 'Public links, respondent submissions and answers, contact details, and this form’s versions and review history will be deleted. Any Student 2 batch and analysis already created will be retained.',
+    deleteOpenedDialogTitle: 'Second confirmation: the link was opened',
+    deleteOpenedDialogDescription: 'The system recorded that this form’s public link has been accessed. Deletion will revoke the link and permanently remove the form responses. Confirm that you want to continue.',
+    confirmDelete: 'Delete permanently',
+    confirmDeleteAgain: 'Yes, continue deleting',
+    deleted: 'The form and its respondent data were deleted. The Student 2 batch remains.',
     textType: 'Question type',
     required: 'Required',
     options: 'Answer options (comma separated)',
@@ -240,11 +261,14 @@ export function FormBuilderWorkspace({ language, onOpenBatch }: {
   const [message, setMessage] = useState('');
   const [rejectDialogOpen, setRejectDialogOpen] = useState(false);
   const [rejectNote, setRejectNote] = useState('');
+  const [detailsCollapsed, setDetailsCollapsed] = useState(false);
+  const [deleteDialogStep, setDeleteDialogStep] = useState<'closed' | 'first' | 'second'>('closed');
 
   const latestVersion = selected?.versions[0] ?? null;
   const savedDistributions = selected?.versions.flatMap((version) => version.distributions ?? [])
     .sort((a, b) => new Date(b.expiresAt ?? 0).getTime() - new Date(a.expiresAt ?? 0).getTime()) ?? [];
   const isArchived = selected?.status === 'archived';
+  const hasOpenedDistributionLink = savedDistributions.some((distribution) => Boolean(distribution.firstOpenedAt));
   const hasInitial = forms.some((form) => form.stage === 'initial' && form.status !== 'archived');
 
   async function reload() {
@@ -301,6 +325,34 @@ export function FormBuilderWorkspace({ language, onOpenBatch }: {
     } finally {
       setLoading(false);
     }
+  }
+
+  async function deleteSelectedForm() {
+    if (!selected) return;
+    setLoading(true);
+    setError('');
+    setMessage('');
+    try {
+      await api('/api/v1/forms/' + encodeURIComponent(selected.id), { method: 'DELETE' });
+      await reload();
+      setSelected(null);
+      setPayload(null);
+      setDetailsCollapsed(false);
+      setDeleteDialogStep('closed');
+      setMessage(copy.deleted);
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : copy.loadError);
+    } finally {
+      setLoading(false);
+    }
+  }
+
+  function confirmDeleteSelectedForm() {
+    if (deleteDialogStep === 'first' && hasOpenedDistributionLink) {
+      setDeleteDialogStep('second');
+      return;
+    }
+    void deleteSelectedForm();
   }
 
   async function generateInitial() {
@@ -520,6 +572,17 @@ export function FormBuilderWorkspace({ language, onOpenBatch }: {
     </section>
 
     {selected && payload && latestVersion && <>
+      <div className="form-selected-toolbar">
+        <div>
+          <strong>{payload.formId} · {payload.title}</strong>
+          <small>{copy.version} {latestVersion.version} · {labelStatus(selected.status, language)}</small>
+        </div>
+        <div className="form-selected-toolbar-actions">
+          <button type="button" className="secondary" onClick={() => setDetailsCollapsed((current) => !current)}>{detailsCollapsed ? copy.expand : copy.collapse}</button>
+          <button type="button" className="danger" disabled={loading} onClick={() => setDeleteDialogStep('first')}>{copy.delete}</button>
+        </div>
+      </div>
+      {!detailsCollapsed && <>
       <section className="panel">
         <header className="form-editor-header">
           <div><h2>{payload.formId} · {payload.stage === 'initial' ? copy.initial : copy.followup}</h2><p className="muted">{copy.version} {latestVersion.version} · <span className={'status ' + latestVersion.status}>{labelStatus(latestVersion.status, language)}</span> · {latestVersion.modelId ?? 'manual'}</p></div>
@@ -642,6 +705,7 @@ export function FormBuilderWorkspace({ language, onOpenBatch }: {
           </div>)}
         </div>
       </section>
+      </>}
     </>}
     {!selected && <section className="panel"><div className="panel-content"><p className="muted">{copy.select}</p></div></section>}
     <AppDialog
