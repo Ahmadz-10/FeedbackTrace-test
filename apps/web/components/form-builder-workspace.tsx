@@ -153,8 +153,12 @@ export function FormBuilderWorkspace({ language, onOpenBatch }: {
     minimize: 'Perkecil tampilan',
     expand: 'Perbesar tampilan',
     deleteForm: 'Hapus form',
-    deleteConfirm: 'Hapus form "{title}" secara permanen? Versi form, tautan, dan detail respons/kontak yang tersimpan pada form akan dihapus. Rekaman umpan balik yang sudah masuk ke Student 2 tetap dipertahankan.',
-    deleteOpenedConfirm: 'PERINGATAN KEDUA: Tautan publik form ini pernah dibuka. Menghapus form akan menonaktifkan tautan tersebut dan menghapus detail respons/kontak form. Rekaman umpan balik yang telah disalin ke Student 2 tetap tersedia. Lanjutkan penghapusan permanen?',
+    deleteDialogTitle: 'Hapus formulir ini secara permanen?',
+    deleteDialogDescription: 'Versi formulir, tautan publik, respons, dan detail kontak yang tersimpan pada formulir ini akan dihapus. Rekaman umpan balik yang telah diteruskan ke Student 2 tetap dipertahankan.',
+    deleteOpenedDialogTitle: 'Konfirmasi kedua: tautan publik pernah dibuka',
+    deleteOpenedDialogDescription: 'Sistem mencatat bahwa tautan publik formulir ini pernah diakses. Penghapusan akan mencabut tautan dan menghapus data respons formulir secara permanen. Pastikan Anda memang ingin melanjutkan.',
+    confirmDelete: 'Hapus permanen',
+    confirmDeleteAgain: 'Ya, lanjutkan penghapusan',
     deleteSuccess: 'Form berhasil dihapus.',
     textType: 'Tipe pertanyaan',
     required: 'Wajib dijawab',
@@ -219,8 +223,12 @@ export function FormBuilderWorkspace({ language, onOpenBatch }: {
     minimize: 'Minimize view',
     expand: 'Expand view',
     deleteForm: 'Delete form',
-    deleteConfirm: 'Permanently delete form "{title}"? Its versions, links, and form response/contact details will be removed. Feedback records already sent to Student 2 will be preserved.',
-    deleteOpenedConfirm: 'SECOND WARNING: This form public link has been opened before. Deleting the form will deactivate that link and remove its form response/contact details. Feedback records already copied to Student 2 will remain available. Continue with permanent deletion?',
+    deleteDialogTitle: 'Permanently delete this form?',
+    deleteDialogDescription: 'This form’s versions, public links, responses, and stored contact details will be deleted. Feedback records already transferred to Student 2 will be preserved.',
+    deleteOpenedDialogTitle: 'Second confirmation: the public link was opened',
+    deleteOpenedDialogDescription: 'The system recorded that this form’s public link was accessed. Deletion will revoke the link and permanently remove the form responses. Confirm that you want to continue.',
+    confirmDelete: 'Delete permanently',
+    confirmDeleteAgain: 'Yes, continue deleting',
     deleteSuccess: 'Form deleted successfully.',
     textType: 'Question type',
     required: 'Required',
@@ -254,6 +262,8 @@ export function FormBuilderWorkspace({ language, onOpenBatch }: {
   const [rejectDialogOpen, setRejectDialogOpen] = useState(false);
   const [rejectNote, setRejectNote] = useState('');
   const [detailsCollapsed, setDetailsCollapsed] = useState(false);
+  const [deleteDialogStep, setDeleteDialogStep] = useState<'closed' | 'first' | 'second'>('closed');
+  const [deleteTarget, setDeleteTarget] = useState<FormRecord | null>(null);
 
   const latestVersion = selected?.versions[0] ?? null;
   const savedDistributions = selected?.versions.flatMap((version) => version.distributions ?? [])
@@ -439,36 +449,65 @@ export function FormBuilderWorkspace({ language, onOpenBatch }: {
   }
 
   async function deleteForm(form: FormRecord) {
-    let currentForm = form;
+    setLoading(true);
+    setError('');
     try {
-      // Re-fetch the form immediately before confirmation so a newly opened link
-      // is not missed by a stale form-list snapshot.
-      currentForm = await api<FormRecord>('/api/v1/forms/' + encodeURIComponent(form.id));
+      // Refresh the form immediately before showing confirmation so link access
+      // recorded after the list was loaded is not missed.
+      const currentForm = await api<FormRecord>('/api/v1/forms/' + encodeURIComponent(form.id));
       setForms((current) => current.map((item) => item.id === form.id
         ? { ...item, hasOpenedPublicLink: currentForm.hasOpenedPublicLink }
         : item));
+      setDeleteTarget(currentForm);
+      setDeleteDialogStep('first');
     } catch (reason) {
       setError(reason instanceof Error ? reason.message : copy.loadError);
-      return;
+    } finally {
+      setLoading(false);
     }
+  }
 
-    const title = currentForm.versions[0]?.payload.title ?? currentForm.formCode;
-    const firstConfirmed = window.confirm(copy.deleteConfirm.replace('{title}', title));
-    if (!firstConfirmed) return;
-    if (currentForm.hasOpenedPublicLink) {
-      const secondConfirmed = window.confirm(copy.deleteOpenedConfirm.replace('{title}', title));
-      if (!secondConfirmed) return;
+  async function confirmDeleteForm() {
+    if (!deleteTarget) return;
+    setLoading(true);
+    setError('');
+    setMessage('');
+    try {
+      // Check once more at confirmation time; a public link may have been opened
+      // while the dialog was visible.
+      const currentForm = await api<FormRecord>('/api/v1/forms/' + encodeURIComponent(deleteTarget.id));
+      setDeleteTarget(currentForm);
+      if (deleteDialogStep === 'first' && currentForm.hasOpenedPublicLink) {
+        setDeleteDialogStep('second');
+        return;
+      }
+
+      await api('/api/v1/forms/' + encodeURIComponent(currentForm.id), { method: 'DELETE' });
+      setDeleteDialogStep('closed');
+      setDeleteTarget(null);
+      if (selected?.id === currentForm.id) {
+        setSelected(null);
+        setPayload(null);
+        setDetailsCollapsed(false);
+      }
+      setMessage(copy.deleteSuccess);
+      try {
+        await reload();
+      } catch {
+        setError(copy.loadError);
+      }
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : copy.loadError);
+    } finally {
+      setLoading(false);
     }
-    const deleted = await perform(
-      () => api('/api/v1/forms/' + encodeURIComponent(currentForm.id), { method: 'DELETE' }),
-      copy.deleteSuccess,
-      false,
-    );
-    if (deleted && selected?.id === currentForm.id) {
-      setSelected(null);
-      setPayload(null);
-      setDetailsCollapsed(false);
-    }
+  }
+
+  function closeDeleteDialog() {
+    if (loading) return;
+    setDeleteDialogStep('closed');
+    setDeleteTarget(null);
+    setError('');
   }
 
   async function submitBatchToStudent2(batchId: number, distributionId?: string) {
@@ -714,6 +753,21 @@ export function FormBuilderWorkspace({ language, onOpenBatch }: {
       <label className="form-workspace-field app-dialog-field">{copy.rejectNote}
         <textarea value={rejectNote} onChange={(event) => setRejectNote(event.target.value)} rows={3} maxLength={1000} />
       </label>
+    </AppDialog>
+    <AppDialog
+      open={deleteDialogStep !== 'closed'}
+      eyebrow={id ? 'PENGELOLAAN FORMULIR' : 'FORM MANAGEMENT'}
+      title={deleteDialogStep === 'second' ? copy.deleteOpenedDialogTitle : copy.deleteDialogTitle}
+      description={deleteDialogStep === 'second' ? copy.deleteOpenedDialogDescription : copy.deleteDialogDescription}
+      tone="danger"
+      confirmLabel={deleteDialogStep === 'second' ? copy.confirmDeleteAgain : copy.confirmDelete}
+      cancelLabel={copy.cancel}
+      busy={loading}
+      onClose={closeDeleteDialog}
+      onConfirm={() => void confirmDeleteForm()}
+    >
+      {deleteTarget && <p className="app-dialog-field"><strong>{deleteTarget.versions[0]?.payload.title ?? deleteTarget.formCode}</strong></p>}
+      {error && <p className="alert error app-dialog-error">{error}</p>}
     </AppDialog>
   </>;
 }
